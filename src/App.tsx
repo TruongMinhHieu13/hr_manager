@@ -31,8 +31,9 @@ import {
   GraduationCap,
   UserMinus,
   FileCheck,
-  ShieldCheck,
   Briefcase,
+  UserPlus,
+  ClipboardList,
 } from 'lucide-react';
 import { api } from './api';
 import {
@@ -51,6 +52,7 @@ import {
   PrintHistory,
   SAMPLE_EMPLOYEES_SEED,
   SubDepartment,
+  OnboardingSummary,
   generateDeptCode,
 } from './types';
 import { DashboardView } from './components/DashboardView';
@@ -59,7 +61,6 @@ import { CardDesignerView } from './components/CardDesignerView';
 import { BatchPrintView } from './components/BatchPrintView';
 import { HistoryView } from './components/HistoryView';
 import { SettingsView } from './components/SettingsView';
-import { AiRulesView } from './components/AiRulesView';
 import {
   ExcelImportModal,
   ParsedExcelRow,
@@ -73,6 +74,8 @@ import { ExpiringContractsView } from './components/ExpiringContractsView';
 import { BirthdayManagementView } from './components/BirthdayManagementView';
 import { ResignationManagementView } from './components/ResignationManagementView';
 import { AppointmentManagementView } from './components/AppointmentManagementView';
+import { OnboardingView } from './components/OnboardingView';
+import { TrainingPlanView } from './components/TrainingPlanView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { triggerBrowserCtrlP } from './utils/nativePrint';
 import { sortEmployeesNewestFirst, sortEmployeesByMsnv, isContractTerminated } from './utils/employeeUtils';
@@ -109,6 +112,8 @@ export default function App() {
         ) {
           setIsContractGroupOpen(true);
         } else if (
+          nextTab === 'personnel_movements' ||
+          nextTab === 'movement_histories' ||
           nextTab === 'appointments' ||
           nextTab === 'dismissals' ||
           nextTab === 'position_histories'
@@ -197,6 +202,7 @@ export default function App() {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [importLogs, setImportLogs] = useState<ImportHistory[]>([]);
   const [printLogs, setPrintLogs] = useState<PrintHistory[]>([]);
+  const [onboardingSummary, setOnboardingSummary] = useState<OnboardingSummary | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(() => {
     try {
       const raw = localStorage.getItem('vietsun_system_settings_v1');
@@ -233,13 +239,17 @@ export default function App() {
   // Tải dữ liệu từ Backend PostgreSQL
   const loadWorkspaceData = async () => {
     try {
-      const [data, docTpls] = await Promise.all([
+      const [data, docTpls, onbData] = await Promise.all([
         api.getWorkspace(),
         api.getDocumentTemplates().catch((e) => {
           console.warn('Lỗi tải mẫu văn bản:', e);
           return [] as DocumentTemplate[];
         }),
+        api.getOnboardingCandidates().catch(() => null),
       ]);
+      if (onbData?.summary) {
+        setOnboardingSummary(onbData.summary);
+      }
       const empList = (data.employees || []).sort(sortEmployeesByMsnv);
       setEmployees(empList);
       setDivisions(data.divisions || []);
@@ -878,8 +888,97 @@ export default function App() {
     defaultMarginMm: 10,
     cardWidthMm: 85.6,
     cardHeightMm: 54,
+    customScript: '',
     ownerId: WORKSPACE_ID,
   };
+
+  // Nhúng và tự động chạy Custom Script cấu hình trong Cài đặt hệ thống
+  useEffect(() => {
+    const raw = (settings?.customScript ?? '').trim();
+    if (!raw) return;
+
+    const injectedNodes: Node[] = [];
+    const writeContainer = document.createElement('div');
+    writeContainer.setAttribute('data-custom-script-container', 'true');
+    document.body.appendChild(writeContainer);
+    injectedNodes.push(writeContainer);
+
+    // Hỗ trợ các script cũ dùng document.write / document.writeln khi tải bất đồng bộ
+    const origWrite = document.write;
+    const origWriteln = document.writeln;
+    const appendWrittenHtml = (html: string) => {
+      if (!html) return;
+      if (/<script\b/i.test(html)) {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = html;
+        Array.from(tpl.content.childNodes).forEach((child) => {
+          if (child.nodeName.toLowerCase() === 'script') {
+            const oldS = child as HTMLScriptElement;
+            const newS = document.createElement('script');
+            Array.from(oldS.attributes).forEach((a) => newS.setAttribute(a.name, a.value));
+            if (oldS.textContent) newS.textContent = oldS.textContent;
+            writeContainer.appendChild(newS);
+          } else {
+            writeContainer.appendChild(child.cloneNode(true));
+          }
+        });
+      } else {
+        writeContainer.insertAdjacentHTML('beforeend', html);
+      }
+    };
+
+    document.write = (...args: string[]) => {
+      appendWrittenHtml(args.join(''));
+    };
+    document.writeln = (...args: string[]) => {
+      appendWrittenHtml(args.join('') + '\n');
+    };
+
+    try {
+      const hasHtmlTag = /<\s*(script|style|link|meta|div|iframe|noscript)\b/i.test(raw);
+      if (hasHtmlTag) {
+        const template = document.createElement('template');
+        template.innerHTML = raw;
+        Array.from(template.content.childNodes).forEach((node) => {
+          if (node.nodeName.toLowerCase() === 'script') {
+            const oldScript = node as HTMLScriptElement;
+            const newScript = document.createElement('script');
+            Array.from(oldScript.attributes).forEach((attr) => {
+              newScript.setAttribute(attr.name, attr.value);
+            });
+            if (oldScript.textContent) {
+              newScript.textContent = oldScript.textContent;
+            }
+            newScript.setAttribute('data-custom-script', 'true');
+            document.body.appendChild(newScript);
+            injectedNodes.push(newScript);
+          } else {
+            const cloned = node.cloneNode(true);
+            document.body.appendChild(cloned);
+            injectedNodes.push(cloned);
+          }
+        });
+      } else {
+        const script = document.createElement('script');
+        script.setAttribute('data-custom-script', 'true');
+        script.textContent = raw;
+        document.body.appendChild(script);
+        injectedNodes.push(script);
+      }
+    } catch (err) {
+      console.error('Lỗi thực thi Custom Script:', err);
+    }
+
+    return () => {
+      document.write = origWrite;
+      document.writeln = origWriteln;
+      injectedNodes.forEach((node) => {
+        if (node.parentNode) {
+          node.parentNode.removeChild(node);
+        }
+      });
+    };
+  }, [settings?.customScript]);
 
   const isContractGroupActive =
     activeTab === 'probation_contracts' ||
@@ -976,6 +1075,8 @@ export default function App() {
   ];
 
   const isAppointmentGroupActive = [
+    'personnel_movements',
+    'movement_histories',
     'appointments',
     'dismissals',
     'position_histories',
@@ -983,18 +1084,13 @@ export default function App() {
 
   const appointmentSubItems = [
     {
-      id: 'appointments' as const,
-      label: 'Quyết định bổ nhiệm',
+      id: 'personnel_movements' as const,
+      label: 'Danh sách biến động',
       icon: Briefcase,
     },
     {
-      id: 'dismissals' as const,
-      label: 'Quyết định miễn nhiệm',
-      icon: UserMinus,
-    },
-    {
-      id: 'position_histories' as const,
-      label: 'Lịch sử chức vụ',
+      id: 'movement_histories' as const,
+      label: 'Lịch sử biến động',
       icon: History,
     },
   ];
@@ -1192,126 +1288,82 @@ export default function App() {
               )}
             </button>
 
-            {/* 3. Quản lý phòng ban & bộ phận (Trang trực tiếp) */}
+            {/* 2.1. Kế hoạch hội nhập (Liên kết Hội nhập nhân sự) */}
             <button
               type="button"
               onClick={() => {
-                setActiveTab('departments');
+                setActiveTab('training_plans');
                 setIsMobileMenuOpen(false);
               }}
               className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
                 isSidebarCollapsed ? 'justify-center px-0' : ''
               } ${
-                activeTab === 'departments'
+                activeTab === 'training_plans'
                   ? 'bg-blue-700 text-white shadow-xs font-bold'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
-              title="Quản lý phòng ban & bộ phận"
+              title="Kế hoạch hội nhập"
             >
-              <Building2
+              <ClipboardList
                 className={`w-4 h-4 shrink-0 ${
-                  activeTab === 'departments' ? 'text-white' : 'text-slate-500'
+                  activeTab === 'training_plans' ? 'text-white' : 'text-slate-500'
                 }`}
               />
               {!isSidebarCollapsed && (
-                <>
-                  <span className="truncate flex-1 text-left font-medium">
-                    Phòng ban & Bộ phận
-                  </span>
-                  {divisions.length > 0 && (
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
-                        activeTab === 'departments'
-                          ? 'bg-white/20 text-white'
-                          : 'bg-blue-50 text-blue-700'
-                      }`}
-                      title={`${divisions.length} Khối, ${departments.length} Phòng ban, ${subDepartments.length} Phòng ban con`}
-                    >
-                      {divisions.length} Khối • {departments.length} PB
-                    </span>
-                  )}
-                </>
+                <span className="truncate flex-1 text-left font-medium">
+                  Kế hoạch hội nhập
+                </span>
               )}
             </button>
 
-            {/* 3.1. Hết hạn hợp đồng */}
+            {/* 2.2. Hội nhập nhân sự (Danh sách chờ hội nhập) */}
             <button
               type="button"
               onClick={() => {
-                setActiveTab('expiring_contracts');
+                setActiveTab('onboarding');
                 setIsMobileMenuOpen(false);
               }}
               className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
                 isSidebarCollapsed ? 'justify-center px-0' : ''
               } ${
-                activeTab === 'expiring_contracts'
+                activeTab === 'onboarding'
                   ? 'bg-blue-700 text-white shadow-xs font-bold'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
-              title="Danh sách hợp đồng sắp hết hạn"
+              title="Hội nhập nhân sự (Danh sách chờ)"
             >
-              <ScrollText
+              <UserPlus
                 className={`w-4 h-4 shrink-0 ${
-                  activeTab === 'expiring_contracts' ? 'text-white' : 'text-slate-500'
+                  activeTab === 'onboarding' ? 'text-white' : 'text-slate-500'
                 }`}
               />
               {!isSidebarCollapsed && (
                 <>
                   <span className="truncate flex-1 text-left font-medium">
-                    Hết hạn hợp đồng
+                    Hội nhập nhân sự
                   </span>
-                  {expiringContractsCount > 0 && (
+                  {onboardingSummary && (onboardingSummary.dueTodayCount + onboardingSummary.overdueCount > 0) ? (
                     <span
                       className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
-                        activeTab === 'expiring_contracts'
+                        activeTab === 'onboarding'
                           ? 'bg-white/20 text-white'
                           : 'bg-amber-100 text-amber-800'
                       }`}
+                      title="Số hồ sơ đến hạn / quá hạn gọi"
                     >
-                      {expiringContractsCount} HĐ
+                      {onboardingSummary.dueTodayCount + onboardingSummary.overdueCount}
                     </span>
-                  )}
-                </>
-              )}
-            </button>
-
-            {/* 3.2. Sinh nhật nhân sự */}
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('birthdays');
-                setIsMobileMenuOpen(false);
-              }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
-                isSidebarCollapsed ? 'justify-center px-0' : ''
-              } ${
-                activeTab === 'birthdays'
-                  ? 'bg-blue-700 text-white shadow-xs font-bold'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-              title="Sinh nhật nhân sự"
-            >
-              <Cake
-                className={`w-4 h-4 shrink-0 ${
-                  activeTab === 'birthdays' ? 'text-white' : 'text-slate-500'
-                }`}
-              />
-              {!isSidebarCollapsed && (
-                <>
-                  <span className="truncate flex-1 text-left font-medium">
-                    Sinh nhật nhân sự
-                  </span>
-                  {thisMonthBirthdayCount > 0 && (
+                  ) : onboardingSummary && onboardingSummary.waitingCount > 0 ? (
                     <span
                       className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
-                        activeTab === 'birthdays'
+                        activeTab === 'onboarding'
                           ? 'bg-white/20 text-white'
-                          : 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {thisMonthBirthdayCount} SN
+                      {onboardingSummary.waitingCount}
                     </span>
-                  )}
+                  ) : null}
                 </>
               )}
             </button>
@@ -1427,7 +1479,7 @@ export default function App() {
               </div>
             )}
 
-            {/* 3.2. Mục lớn: Bổ nhiệm / Miễn nhiệm */}
+            {/* 3.2. Mục lớn: Quản lý biến động nhân sự */}
             {!isSidebarCollapsed ? (
               <div className="pt-2">
                 <button
@@ -1435,7 +1487,7 @@ export default function App() {
                   onClick={() => {
                     setIsAppointmentGroupOpen(!isAppointmentGroupOpen);
                     if (!isAppointmentGroupActive) {
-                      setActiveTab('appointments');
+                      setActiveTab('personnel_movements');
                     }
                   }}
                   className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-bold rounded-xl cursor-pointer transition-all ${
@@ -1443,7 +1495,7 @@ export default function App() {
                       ? 'text-blue-900 bg-blue-50/80 border border-blue-200/60 shadow-2xs'
                       : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                   }`}
-                  title="Quản lý bổ nhiệm và miễn nhiệm"
+                  title="Quản lý biến động nhân sự"
                 >
                   <div className="flex items-center gap-2.5 truncate">
                     <Briefcase
@@ -1452,7 +1504,7 @@ export default function App() {
                       }`}
                     />
                     <span className="truncate uppercase tracking-wide text-[11px]">
-                      Bổ nhiệm / Miễn nhiệm
+                      Biến động nhân sự
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -1525,6 +1577,47 @@ export default function App() {
               </div>
             )}
 
+            {/* 3.1. Hết hạn hợp đồng */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('expiring_contracts');
+                setIsMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
+                isSidebarCollapsed ? 'justify-center px-0' : ''
+              } ${
+                activeTab === 'expiring_contracts'
+                  ? 'bg-blue-700 text-white shadow-xs font-bold'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              title="Danh sách hợp đồng sắp hết hạn"
+            >
+              <ScrollText
+                className={`w-4 h-4 shrink-0 ${
+                  activeTab === 'expiring_contracts' ? 'text-white' : 'text-slate-500'
+                }`}
+              />
+              {!isSidebarCollapsed && (
+                <>
+                  <span className="truncate flex-1 text-left font-medium">
+                    Hết hạn hợp đồng
+                  </span>
+                  {expiringContractsCount > 0 && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
+                        activeTab === 'expiring_contracts'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {expiringContractsCount} HĐ
+                    </span>
+                  )}
+                </>
+              )}
+            </button>
+
             {/* 3.3. Mục lớn: Danh sách nhân viên nghỉ việc */}
             <button
               type="button"
@@ -1547,20 +1640,9 @@ export default function App() {
                 }`}
               />
               {!isSidebarCollapsed && (
-                <>
-                  <span className="truncate flex-1 text-left font-medium">
-                    Nhân viên nghỉ việc
-                  </span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
-                      activeTab === 'resignation'
-                        ? 'bg-white/20 text-white'
-                        : 'bg-rose-100 text-rose-800'
-                    }`}
-                  >
-                    Nghỉ việc
-                  </span>
-                </>
+                <span className="truncate flex-1 text-left font-medium">
+                  Nhân viên nghỉ việc
+                </span>
               )}
             </button>
 
@@ -1716,6 +1798,75 @@ export default function App() {
               </div>
             )}
 
+            {/* 3.2. Sinh nhật nhân sự */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('birthdays');
+                setIsMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
+                isSidebarCollapsed ? 'justify-center px-0' : ''
+              } ${
+                activeTab === 'birthdays'
+                  ? 'bg-blue-700 text-white shadow-xs font-bold'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              title="Sinh nhật nhân sự"
+            >
+              <Cake
+                className={`w-4 h-4 shrink-0 ${
+                  activeTab === 'birthdays' ? 'text-white' : 'text-slate-500'
+                }`}
+              />
+              {!isSidebarCollapsed && (
+                <>
+                  <span className="truncate flex-1 text-left font-medium">
+                    Sinh nhật nhân sự
+                  </span>
+                  {thisMonthBirthdayCount > 0 && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
+                        activeTab === 'birthdays'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-emerald-100 text-emerald-800'
+                      }`}
+                    >
+                      {thisMonthBirthdayCount} SN
+                    </span>
+                  )}
+                </>
+              )}
+            </button>
+
+            {/* 3. Quản lý phòng ban & bộ phận (Trang trực tiếp) */}
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('departments');
+                setIsMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
+                isSidebarCollapsed ? 'justify-center px-0' : ''
+              } ${
+                activeTab === 'departments'
+                  ? 'bg-blue-700 text-white shadow-xs font-bold'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+              title="Quản lý phòng ban & bộ phận"
+            >
+              <Building2
+                className={`w-4 h-4 shrink-0 ${
+                  activeTab === 'departments' ? 'text-white' : 'text-slate-500'
+                }`}
+              />
+              {!isSidebarCollapsed && (
+                <span className="truncate flex-1 text-left font-medium">
+                  Phòng ban & Bộ phận
+                </span>
+              )}
+            </button>
+
             {/* 4. Cài đặt hệ thống */}
             <div className="pt-2">
               <button
@@ -1740,31 +1891,6 @@ export default function App() {
                 />
                 {!isSidebarCollapsed && (
                   <span className="truncate flex-1 text-left font-medium">Cài đặt hệ thống</span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('ai_rules');
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`mt-1 w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
-                  isSidebarCollapsed ? 'justify-center px-0' : ''
-                } ${
-                  activeTab === 'ai_rules'
-                    ? 'bg-blue-700 text-white shadow-xs font-bold'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-                title="Quy tắc AI Code"
-              >
-                <ShieldCheck
-                  className={`w-4 h-4 shrink-0 ${
-                    activeTab === 'ai_rules' ? 'text-white' : 'text-slate-500'
-                  }`}
-                />
-                {!isSidebarCollapsed && (
-                  <span className="truncate flex-1 text-left font-medium">Quy tắc AI Code</span>
                 )}
               </button>
             </div>
@@ -1855,6 +1981,32 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'onboarding' && (
+          <OnboardingView
+            divisions={divisions}
+            departments={departments}
+            subDepartments={subDepartments}
+            userRole="admin"
+            onSummaryChange={setOnboardingSummary}
+            onEmployeeConverted={() => {
+              void loadWorkspaceData();
+            }}
+          />
+        )}
+
+        {activeTab === 'training_plans' && (
+          <TrainingPlanView
+            divisions={divisions}
+            departments={departments}
+            subDepartments={subDepartments}
+            userRole="admin"
+            onNavigateToOnboarding={() => setActiveTab('onboarding')}
+            onEmployeesDeployed={() => {
+              void loadWorkspaceData();
+            }}
+          />
+        )}
+
         {activeTab === 'departments' && (
           <DepartmentManagementView
             divisions={divisions}
@@ -1935,7 +2087,9 @@ export default function App() {
           />
         )}
 
-        {(activeTab === 'appointments' ||
+        {(activeTab === 'personnel_movements' ||
+          activeTab === 'movement_histories' ||
+          activeTab === 'appointments' ||
           activeTab === 'dismissals' ||
           activeTab === 'position_histories') && (
           <AppointmentManagementView
@@ -2040,8 +2194,6 @@ export default function App() {
             onSaveSettings={handleSaveSettings}
           />
         )}
-
-        {activeTab === 'ai_rules' && <AiRulesView />}
           </ErrorBoundary>
       </main>
       </div>

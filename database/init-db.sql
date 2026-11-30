@@ -245,6 +245,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     default_margin_mm NUMERIC DEFAULT 0,
     card_width_mm NUMERIC DEFAULT 85.6,
     card_height_mm NUMERIC DEFAULT 54.0,
+    custom_script TEXT DEFAULT '',
     owner_id VARCHAR(100) DEFAULT 'workspace_vietsun_dong_nai_v1',
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP

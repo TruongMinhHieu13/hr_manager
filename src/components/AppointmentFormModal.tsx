@@ -11,6 +11,10 @@ import {
   Building2,
   UserCheck,
   Briefcase,
+  ArrowRightLeft,
+  UserMinus,
+  Send,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   AppointmentDecision,
@@ -26,7 +30,7 @@ import { api } from '../api';
 interface AppointmentFormModalProps {
   isOpen: boolean;
   mode: 'create' | 'edit';
-  decisionType: DecisionType;
+  initialDecisionType?: DecisionType;
   initialDecision?: AppointmentDecision | null;
   employees: Employee[];
   divisions: Division[];
@@ -39,10 +43,36 @@ interface AppointmentFormModalProps {
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB
 
+const MOVEMENT_TYPE_META: Record<
+  DecisionType,
+  { label: string; desc: string; colorClass: string }
+> = {
+  thuyen_chuyen: {
+    label: 'Thuyên chuyển nhân viên',
+    desc: 'Chuyển nhân viên sang phòng ban, chi nhánh hoặc vị trí công tác khác',
+    colorClass: 'bg-indigo-100 text-indigo-700',
+  },
+  bo_nhiem: {
+    label: 'Bổ nhiệm chức vụ',
+    desc: 'Giao chức vụ mới hoặc nâng nhân viên lên vị trí quản lý',
+    colorClass: 'bg-blue-100 text-blue-700',
+  },
+  mien_nhiem: {
+    label: 'Miễn nhiệm chức vụ',
+    desc: 'Chấm dứt việc đảm nhiệm chức vụ quản lý hoặc chức vụ được giao',
+    colorClass: 'bg-rose-100 text-rose-700',
+  },
+  dieu_dong: {
+    label: 'Điều động nhân viên',
+    desc: 'Điều động nhân viên đến đơn vị/chi nhánh/vị trí khác theo yêu cầu doanh nghiệp',
+    colorClass: 'bg-amber-100 text-amber-800',
+  },
+};
+
 export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
   isOpen,
   mode,
-  decisionType,
+  initialDecisionType = 'thuyen_chuyen',
   initialDecision,
   employees,
   divisions,
@@ -54,6 +84,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
 }) => {
   const todayStr = new Date().toISOString().slice(0, 10);
 
+  const [decisionType, setDecisionType] = useState<DecisionType>(initialDecisionType);
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
   const [showEmpDropdown, setShowEmpDropdown] = useState(false);
@@ -64,12 +95,15 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
   const [departmentName, setDepartmentName] = useState('');
   const [subDepartmentId, setSubDepartmentId] = useState('');
   const [subDepartmentName, setSubDepartmentName] = useState('');
+  const [newBranch, setNewBranch] = useState('');
 
   const [decisionNumber, setDecisionNumber] = useState('');
   const [signDate, setSignDate] = useState(todayStr);
   const [effectiveDate, setEffectiveDate] = useState(todayStr);
   const [endDate, setEndDate] = useState('');
-  const [signerName, setSignerName] = useState('');
+  const [dispatchEndDate, setDispatchEndDate] = useState('');
+  const [durationText, setDurationText] = useState('');
+  const [approverName, setApproverName] = useState('');
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
 
@@ -103,15 +137,16 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
 
   const filteredEmployees = useMemo(() => {
     const q = employeeSearch.trim().toLowerCase();
-    const list = employees.filter((e) => {
-      if (!q) return true;
-      return (
-        e.fullName.toLowerCase().includes(q) ||
-        e.msnv.toLowerCase().includes(q) ||
-        (e.department || '').toLowerCase().includes(q)
-      );
-    });
-    return list.slice(0, 30);
+    return employees
+      .filter((e) => {
+        if (!q) return true;
+        return (
+          e.fullName.toLowerCase().includes(q) ||
+          e.msnv.toLowerCase().includes(q) ||
+          (e.department || '').toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 30);
   }, [employees, employeeSearch]);
 
   const filteredDepartments = useMemo(() => {
@@ -131,6 +166,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
     setRemoveAttachment(false);
 
     if (mode === 'edit' && initialDecision) {
+      setDecisionType(initialDecision.decisionType);
       setSelectedEmployeeId(initialDecision.employeeId);
       setEmployeeSearch(`${initialDecision.msnv} - ${initialDecision.fullName}`);
       setPositionTitle(initialDecision.positionTitle || '');
@@ -139,15 +175,19 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
       setDepartmentName(initialDecision.departmentName || '');
       setSubDepartmentId(initialDecision.subDepartmentId || '');
       setSubDepartmentName(initialDecision.subDepartmentName || '');
+      setNewBranch(initialDecision.newBranch || '');
       setDecisionNumber(initialDecision.decisionNumber || '');
       setSignDate(initialDecision.signDate || todayStr);
       setEffectiveDate(initialDecision.effectiveDate || todayStr);
       setEndDate(initialDecision.endDate || '');
-      setSignerName(initialDecision.signerName || '');
+      setDispatchEndDate(initialDecision.dispatchEndDate || '');
+      setDurationText(initialDecision.durationText || '');
+      setApproverName(initialDecision.approverName || initialDecision.signerName || '');
       setReason(initialDecision.reason || '');
       setNotes(initialDecision.notes || '');
       setExistingAttachmentName(initialDecision.attachmentName || '');
     } else {
+      setDecisionType(initialDecisionType);
       setSelectedEmployeeId('');
       setEmployeeSearch('');
       setPositionTitle('');
@@ -156,23 +196,25 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
       setDepartmentName('');
       setSubDepartmentId('');
       setSubDepartmentName('');
+      setNewBranch('');
       setDecisionNumber('');
       setSignDate(todayStr);
       setEffectiveDate(todayStr);
       setEndDate('');
-      setSignerName('');
+      setDispatchEndDate('');
+      setDurationText('');
+      setApproverName('');
       setReason('');
       setNotes('');
       setExistingAttachmentName('');
     }
-  }, [isOpen, mode, initialDecision, todayStr]);
+  }, [isOpen, mode, initialDecision, initialDecisionType, todayStr]);
 
   const handleSelectEmployee = (emp: Employee) => {
     setSelectedEmployeeId(emp.id);
     setEmployeeSearch(`${emp.msnv} - ${emp.fullName}`);
     setShowEmpDropdown(false);
 
-    // Tự động điền đơn vị hiện tại
     const matchedDept = departments.find(
       (d) => d.id === emp.departmentId || d.name === emp.department
     );
@@ -185,8 +227,11 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
       setDepartmentName(emp.department || '');
     }
 
+    const currentPos = emp.congViec || emp.jobTitle || emp.chucVu || '';
     if (decisionType === 'mien_nhiem') {
-      setPositionTitle(emp.congViec || emp.jobTitle || emp.chucVu || '');
+      setPositionTitle(currentPos);
+    } else if (decisionType === 'thuyen_chuyen' || decisionType === 'dieu_dong') {
+      setPositionTitle(currentPos);
     }
   };
 
@@ -231,40 +276,45 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitWithStatus = async (initialStatus: 'draft' | 'pending_approval' | 'approved') => {
     setError(null);
 
     if (!selectedEmployeeId) {
-      setError('Vui lòng chọn nhân sự.');
+      setError('Vui lòng chọn nhân viên.');
       return;
     }
-    if (!positionTitle.trim()) {
+    if (decisionType === 'bo_nhiem' && !positionTitle.trim()) {
+      setError('Vui lòng nhập chức vụ được bổ nhiệm.');
+      return;
+    }
+    if (decisionType === 'mien_nhiem') {
+      if (!positionTitle.trim()) {
+        setError('Vui lòng nhập chức vụ bị miễn nhiệm.');
+        return;
+      }
+      if (!reason.trim()) {
+        setError('Vui lòng nhập lý do miễn nhiệm.');
+        return;
+      }
+    }
+    if ((decisionType === 'thuyen_chuyen' || decisionType === 'dieu_dong') && !reason.trim()) {
       setError(
-        decisionType === 'bo_nhiem'
-          ? 'Vui lòng nhập chức vụ được bổ nhiệm.'
-          : 'Vui lòng nhập chức vụ bị miễn nhiệm.'
+        decisionType === 'thuyen_chuyen'
+          ? 'Vui lòng nhập lý do thuyên chuyển.'
+          : 'Vui lòng nhập lý do điều động.'
       );
       return;
     }
-    if (!departmentName.trim()) {
-      setError('Vui lòng chọn đơn vị/phòng ban công tác.');
-      return;
-    }
-    if (!decisionNumber.trim()) {
-      setError('Vui lòng nhập số quyết định.');
-      return;
-    }
     if (!signDate || !effectiveDate) {
-      setError('Vui lòng nhập đầy đủ ngày ký và ngày hiệu lực.');
+      setError('Vui lòng nhập đầy đủ ngày quyết định và ngày hiệu lực.');
       return;
     }
     if (decisionType === 'bo_nhiem' && endDate && endDate < effectiveDate) {
-      setError('Ngày kết thúc nhiệm kỳ phải lớn hơn hoặc bằng ngày bắt đầu có hiệu lực.');
+      setError('Ngày kết thúc nhiệm kỳ phải lớn hơn hoặc bằng ngày hiệu lực.');
       return;
     }
-    if (decisionType === 'mien_nhiem' && !reason.trim()) {
-      setError('Vui lòng nhập lý do miễn nhiệm.');
+    if (decisionType === 'dieu_dong' && dispatchEndDate && dispatchEndDate < effectiveDate) {
+      setError('Ngày kết thúc điều động phải lớn hơn hoặc bằng ngày bắt đầu hiệu lực.');
       return;
     }
 
@@ -280,13 +330,18 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
       departmentName: departmentName.trim(),
       subDepartmentId,
       subDepartmentName,
+      newBranch: newBranch.trim(),
       decisionNumber: decisionNumber.trim(),
       signDate,
       effectiveDate,
       endDate: decisionType === 'bo_nhiem' ? endDate || null : null,
-      signerName: signerName.trim(),
-      reason: decisionType === 'mien_nhiem' ? reason.trim() : '',
+      dispatchEndDate: decisionType === 'dieu_dong' ? dispatchEndDate || null : null,
+      durationText: decisionType === 'dieu_dong' ? durationText.trim() : '',
+      signerName: approverName.trim(),
+      approverName: approverName.trim(),
+      reason: reason.trim(),
       notes: notes.trim(),
+      initialStatus,
       removeAttachment,
     };
 
@@ -306,7 +361,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
         onSaved(res.message);
       }
     } catch (err: any) {
-      setError(err.message || 'Có lỗi xảy ra khi lưu quyết định.');
+      setError(err.message || 'Có lỗi xảy ra khi lưu biến động nhân sự.');
     } finally {
       setSubmitting(false);
     }
@@ -314,8 +369,8 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
 
   if (!isOpen) return null;
 
+  const meta = MOVEMENT_TYPE_META[decisionType];
   const isFutureEffective = effectiveDate > todayStr;
-  const isAppointment = decisionType === 'bo_nhiem';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-3 sm:p-4">
@@ -323,28 +378,17 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-3">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                isAppointment ? 'bg-blue-100 text-blue-700' : 'bg-rose-100 text-rose-700'
-              }`}
-            >
-              <Briefcase className="w-5 h-5" />
+            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${meta.colorClass}`}>
+              {decisionType === 'thuyen_chuyen' && <ArrowRightLeft className="w-5 h-5" />}
+              {decisionType === 'bo_nhiem' && <Briefcase className="w-5 h-5" />}
+              {decisionType === 'mien_nhiem' && <UserMinus className="w-5 h-5" />}
+              {decisionType === 'dieu_dong' && <Send className="w-5 h-5" />}
             </div>
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                {mode === 'create'
-                  ? isAppointment
-                    ? 'Thêm quyết định bổ nhiệm'
-                    : 'Thêm quyết định miễn nhiệm'
-                  : isAppointment
-                    ? 'Chỉnh sửa quyết định bổ nhiệm'
-                    : 'Chỉnh sửa quyết định miễn nhiệm'}
+                {mode === 'create' ? `Thêm mới: ${meta.label}` : `Chỉnh sửa: ${meta.label}`}
               </h3>
-              <p className="text-xs text-slate-500">
-                {isAppointment
-                  ? 'Hệ thống tự động cập nhật chức vụ & phòng ban theo ngày hiệu lực'
-                  : 'Hệ thống cập nhật trạng thái chức vụ và lưu lịch sử công tác'}
-              </p>
+              <p className="text-xs text-slate-500">{meta.desc}</p>
             </div>
           </div>
           <button
@@ -357,7 +401,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
         </div>
 
         {/* Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {error && (
             <div className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -365,21 +409,44 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
             </div>
           )}
 
+          {/* Chọn loại biến động (khi tạo mới) */}
+          {mode === 'create' && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Loại biến động nhân sự <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(Object.keys(MOVEMENT_TYPE_META) as DecisionType[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setDecisionType(t)}
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer text-left ${
+                      decisionType === t
+                        ? 'border-blue-600 bg-blue-50 text-blue-800 shadow-2xs'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {MOVEMENT_TYPE_META[t].label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {isFutureEffective && (
             <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
               <Calendar className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
-                Ngày hiệu lực nằm trong tương lai ({effectiveDate}). Quyết định sẽ được lưu ở trạng thái{' '}
-                <strong>Chờ hiệu lực</strong> và tự động cập nhật hồ sơ nhân sự khi đến ngày.
+                Ngày hiệu lực nằm trong tương lai ({effectiveDate}). Khi được phê duyệt, hệ thống sẽ tự động cập nhật hồ sơ nhân viên vào đúng ngày hiệu lực.
               </span>
             </div>
           )}
 
-          {/* Chọn nhân sự */}
+          {/* Chọn nhân viên */}
           <div className="relative">
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              {isAppointment ? 'Người được bổ nhiệm' : 'Người được miễn nhiệm'}{' '}
-              <span className="text-rose-500">*</span>
+              Nhân viên <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -401,7 +468,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
             {showEmpDropdown && mode === 'create' && (
               <div className="absolute z-20 mt-1 w-full bg-white border border-slate-200 rounded-xl shadow-xl max-h-56 overflow-y-auto">
                 {filteredEmployees.length === 0 ? (
-                  <div className="p-3 text-xs text-slate-500 text-center">Không tìm thấy nhân sự phù hợp</div>
+                  <div className="p-3 text-xs text-slate-500 text-center">Không tìm thấy nhân viên phù hợp</div>
                 ) : (
                   filteredEmployees.map((emp) => (
                     <button
@@ -415,7 +482,8 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                           {emp.msnv} - {emp.fullName}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {emp.department || 'Chưa phân bổ'} • Công việc/Chức vụ: {emp.congViec || emp.jobTitle || emp.chucVu || 'Chưa có'}
+                          {emp.donVi ? `${emp.donVi} • ` : ''}
+                          {emp.department || 'Chưa phân bổ'} • Vị trí: {emp.congViec || emp.jobTitle || emp.chucVu || 'Chưa có'}
                         </div>
                       </div>
                       <UserCheck className="w-4 h-4 text-blue-600 shrink-0" />
@@ -431,32 +499,40 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                   MSNV: <strong className="text-slate-800">{selectedEmployee.msnv}</strong>
                 </span>
                 <span>
-                  Đơn vị hiện tại: <strong className="text-slate-800">{selectedEmployee.department || 'Chưa có'}</strong>
+                  Chi nhánh hiện tại: <strong className="text-slate-800">{selectedEmployee.donVi || 'Chưa có'}</strong>
                 </span>
                 <span>
-                  Công việc/Chức vụ hiện tại:{' '}
-                  <strong className="text-blue-700">{selectedEmployee.congViec || selectedEmployee.jobTitle || selectedEmployee.chucVu || 'Chưa có'}</strong>
+                  Phòng ban hiện tại: <strong className="text-slate-800">{selectedEmployee.department || 'Chưa có'}</strong>
+                </span>
+                <span>
+                  Chức vụ / Vị trí hiện tại:{' '}
+                  <strong className="text-blue-700">
+                    {selectedEmployee.congViec || selectedEmployee.jobTitle || selectedEmployee.chucVu || 'Chưa có'}
+                  </strong>
                 </span>
               </div>
             )}
           </div>
 
-          {/* Chức vụ & Số quyết định */}
+          {/* Chức vụ / Vị trí & Số quyết định (không bắt buộc) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {isAppointment ? 'Chức vụ được bổ nhiệm' : 'Chức vụ bị miễn nhiệm'}{' '}
-                <span className="text-rose-500">*</span>
+                {decisionType === 'bo_nhiem'
+                  ? 'Chức vụ được bổ nhiệm *'
+                  : decisionType === 'mien_nhiem'
+                    ? 'Chức vụ bị miễn nhiệm *'
+                    : 'Chức vụ / Vị trí công việc mới (để trống nếu giữ nguyên)'}
               </label>
               <input
                 type="text"
-                list="position-suggestions"
+                list="movement-position-suggestions"
                 value={positionTitle}
                 onChange={(e) => setPositionTitle(e.target.value)}
-                placeholder="VD: Trưởng phòng, Tổ trưởng, Giám đốc..."
+                placeholder="VD: Trưởng phòng, Tổ trưởng, Nhân viên kỹ thuật..."
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
-              <datalist id="position-suggestions">
+              <datalist id="movement-position-suggestions">
                 {existingPositions.map((pos) => (
                   <option key={pos} value={pos} />
                 ))}
@@ -465,24 +541,31 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Số quyết định <span className="text-rose-500">*</span>
+                Số quyết định <span className="text-slate-400 font-normal">(Không bắt buộc)</span>
               </label>
               <input
                 type="text"
                 value={decisionNumber}
                 onChange={(e) => setDecisionNumber(e.target.value)}
-                placeholder={isAppointment ? 'VD: 12/QĐ-BN-2026' : 'VD: 15/QĐ-MN-2026'}
+                placeholder="Nhập số quyết định nếu có..."
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
           </div>
 
-          {/* Đơn vị / Phòng ban */}
+          {/* Phòng ban & Chi nhánh (text) */}
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
               <Building2 className="w-4 h-4 text-blue-600" />
-              <span>Đơn vị / Phòng ban công tác</span>
+              <span>
+                {decisionType === 'dieu_dong'
+                  ? 'Đơn vị / Phòng ban & Chi nhánh được điều động đến'
+                  : decisionType === 'thuyen_chuyen'
+                    ? 'Phòng ban & Chi nhánh mới'
+                    : 'Phòng ban / Đơn vị công tác'}
+              </span>
             </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">Khối</label>
@@ -505,24 +588,19 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Phòng ban / Đơn vị <span className="text-rose-500">*</span>
-                </label>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Phòng ban / Đơn vị</label>
                 <select
                   value={departmentId}
                   onChange={(e) => handleDepartmentChange(e.target.value)}
                   className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="">-- Chọn phòng ban --</option>
+                  <option value="">-- Giữ nguyên / Chọn phòng ban --</option>
                   {filteredDepartments.map((dept) => (
                     <option key={dept.id} value={dept.id}>
                       {dept.name}
                     </option>
                   ))}
                 </select>
-                {!departmentId && departmentName && (
-                  <p className="text-[11px] text-slate-500 mt-1">Đang chọn: {departmentName}</p>
-                )}
               </div>
 
               <div>
@@ -547,13 +625,28 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                 </select>
               </div>
             </div>
+
+            {(decisionType === 'thuyen_chuyen' || decisionType === 'dieu_dong') && (
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Chi nhánh / Công ty mới (nhập tự do nếu chuyển sang chi nhánh ngoài)
+                </label>
+                <input
+                  type="text"
+                  value={newBranch}
+                  onChange={(e) => setNewBranch(e.target.value)}
+                  placeholder="VD: Chi nhánh Bình Dương, Công ty TNHH MTV Mặt Trời Việt..."
+                  className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            )}
           </div>
 
-          {/* Các mốc thời gian & Người ký */}
+          {/* Các mốc thời gian & Người phê duyệt */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Ngày ký quyết định <span className="text-rose-500">*</span>
+                Ngày quyết định <span className="text-rose-500">*</span>
               </label>
               <input
                 type="date"
@@ -565,7 +658,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Ngày có hiệu lực <span className="text-rose-500">*</span>
+                Ngày hiệu lực <span className="text-rose-500">*</span>
               </label>
               <input
                 type="date"
@@ -575,7 +668,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
               />
             </div>
 
-            {isAppointment && (
+            {decisionType === 'bo_nhiem' && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Ngày kết thúc nhiệm kỳ
@@ -589,40 +682,70 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
               </div>
             )}
 
-            <div className={isAppointment ? '' : 'sm:col-span-2'}>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Người ký quyết định
-              </label>
+            {decisionType === 'dieu_dong' && (
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Ngày kết thúc điều động
+                  </label>
+                  <input
+                    type="date"
+                    value={dispatchEndDate}
+                    onChange={(e) => setDispatchEndDate(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Thời hạn điều động
+                  </label>
+                  <input
+                    type="text"
+                    value={durationText}
+                    onChange={(e) => setDurationText(e.target.value)}
+                    placeholder="VD: 3 tháng, 6 tháng..."
+                    className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className={decisionType === 'dieu_dong' ? 'sm:col-span-2 lg:col-span-4' : ''}>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Người phê duyệt</label>
               <input
                 type="text"
-                value={signerName}
-                onChange={(e) => setSignerName(e.target.value)}
+                value={approverName}
+                onChange={(e) => setApproverName(e.target.value)}
                 placeholder="VD: Giám đốc / Tổng Giám đốc"
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
           </div>
 
-          {/* Lý do miễn nhiệm */}
-          {!isAppointment && (
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Lý do miễn nhiệm <span className="text-rose-500">*</span>
-              </label>
-              <textarea
-                rows={2}
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                placeholder="Nhập lý do miễn nhiệm (VD: Điều chuyển công tác, Hết nhiệm kỳ, Theo nguyện vọng cá nhân...)"
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          )}
+          {/* Lý do */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              {decisionType === 'thuyen_chuyen'
+                ? 'Lý do thuyên chuyển *'
+                : decisionType === 'mien_nhiem'
+                  ? 'Lý do miễn nhiệm *'
+                  : decisionType === 'dieu_dong'
+                    ? 'Lý do điều động *'
+                    : 'Lý do / Căn cứ bổ nhiệm'}
+            </label>
+            <textarea
+              rows={2}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Nhập lý do chi tiết..."
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
 
           {/* File đính kèm */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-              File đính kèm quyết định (PDF, Word - Tối đa 15MB)
+              File quyết định đính kèm (PDF, Word - Tối đa 15MB)
             </label>
             <input
               ref={fileInputRef}
@@ -649,7 +772,6 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                     type="button"
                     onClick={() => setAttachmentFile(null)}
                     className="text-rose-600 hover:text-rose-800 cursor-pointer"
-                    title="Bỏ file đã chọn"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -662,7 +784,6 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                     type="button"
                     onClick={() => setRemoveAttachment(true)}
                     className="text-rose-600 hover:text-rose-800 cursor-pointer"
-                    title="Xóa file đính kèm"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -684,30 +805,59 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
               className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </div>
-        </form>
+        </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2.5">
+        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
+            className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-100 cursor-pointer"
           >
-            Hủy bỏ
+            Đóng
           </button>
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={handleSubmit}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60 ${
-              isAppointment
-                ? 'bg-blue-700 hover:bg-blue-800'
-                : 'bg-rose-600 hover:bg-rose-700'
-            }`}
-          >
-            <Save className="w-4 h-4" />
-            <span>{submitting ? 'Đang lưu...' : mode === 'create' ? 'Lưu quyết định' : 'Cập nhật quyết định'}</span>
-          </button>
+
+          {mode === 'create' ? (
+            <>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => submitWithStatus('draft')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                <Save className="w-4 h-4" />
+                <span>Lưu bản nháp</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => submitWithStatus('pending_approval')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                <Send className="w-4 h-4" />
+                <span>Gửi chờ duyệt</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => submitWithStatus('approved')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Phê duyệt & Áp dụng</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => submitWithStatus('pending_approval')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+            >
+              <Save className="w-4 h-4" />
+              <span>{submitting ? 'Đang lưu...' : 'Cập nhật biến động'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

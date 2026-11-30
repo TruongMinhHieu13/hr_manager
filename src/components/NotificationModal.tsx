@@ -25,6 +25,11 @@ export interface NotificationModalProps {
   cancelText?: string;
   onConfirm?: () => void;
   onCancel?: () => void;
+  inputLabel?: string;
+  inputPlaceholder?: string;
+  inputValue?: string;
+  onInputChange?: (val: string) => void;
+  inputRequired?: boolean;
 }
 
 export const NotificationModal: React.FC<NotificationModalProps> = ({
@@ -40,6 +45,11 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
   cancelText,
   onConfirm,
   onCancel,
+  inputLabel,
+  inputPlaceholder,
+  inputValue,
+  onInputChange,
+  inputRequired,
 }) => {
   if (!isOpen) return null;
 
@@ -132,6 +142,25 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
           </div>
         )}
 
+        {/* Ô nhập liệu (nếu thay cho window.prompt) */}
+        {onInputChange && (
+          <div className="space-y-1.5">
+            {inputLabel && (
+              <label className="block text-xs font-semibold text-slate-700">
+                {inputLabel}
+                {inputRequired && <span className="text-rose-500 ml-0.5">*</span>}
+              </label>
+            )}
+            <textarea
+              rows={2}
+              value={inputValue ?? ''}
+              onChange={(e) => onInputChange(e.target.value)}
+              placeholder={inputPlaceholder || 'Nhập nội dung...'}
+              className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
+        )}
+
         {/* Nút hành động căn phải góc dưới */}
         <div className="flex justify-end gap-2.5 pt-2">
           {cancelText && (
@@ -146,7 +175,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
           <button
             type="button"
             onClick={handleConfirm}
-            className={`px-4 py-2 text-xs font-bold text-white rounded-lg cursor-pointer transition-colors ${getButtonBg()}`}
+            disabled={Boolean(onInputChange && inputRequired && !(inputValue ?? '').trim())}
+            className={`px-4 py-2 text-xs font-bold text-white rounded-lg cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${getButtonBg()}`}
           >
             {confirmText}
           </button>

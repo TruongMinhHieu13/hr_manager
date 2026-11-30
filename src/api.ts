@@ -13,8 +13,19 @@ import {
   RenewContractPayload,
   ContractRecord,
   AppointmentDecision,
+  ExpiredDispatchAlert,
+  MovementLogItem,
   PositionHistoryItem,
   UserRole,
+  OnboardingCandidate,
+  OnboardingDocumentType,
+  OnboardingCandidateDocument,
+  OnboardingCallLog,
+  OnboardingStatusLog,
+  OnboardingSummary,
+  OnboardingCccdCheckResult,
+  TrainingPlan,
+  TrainingPlanSummary,
 } from './types';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -227,17 +238,18 @@ export const api = {
   async batchTerminateAndResign(e){let t=await(await fetch(`${API_BASE}/employees/batch-terminate-and-resign`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({items:e})})).json();if(!t.success)throw Error(t.error||`Lỗi xử lý import danh sách giảm`);return t;},
 
   // ===========================================================================
-  // BỔ NHIỆM / MIỄN NHIỆM & LỊCH SỬ CHỨC VỤ
+  // QUẢN LÝ BIẾN ĐỘNG NHÂN SỰ (THUYÊN CHUYỂN, BỔ NHIỆM, MIỄN NHIỆM, ĐIỀU ĐỘNG)
   // ===========================================================================
   async getAppointments(params?: {
-    type?: 'bo_nhiem' | 'mien_nhiem';
+    type?: string;
     search?: string;
     position?: string;
     department?: string;
+    branch?: string;
     status?: string;
     fromDate?: string;
     toDate?: string;
-  }): Promise<AppointmentDecision[]> {
+  }): Promise<{ decisions: AppointmentDecision[]; expiredDispatches: ExpiredDispatchAlert[] }> {
     const qs = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([k, v]) => {
@@ -247,9 +259,12 @@ export const api = {
     const res = await fetch(`${API_BASE}/appointments${qs.toString() ? `?${qs.toString()}` : ''}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
-      throw new Error(json.error || 'Lỗi tải danh sách quyết định');
+      throw new Error(json.error || 'Lỗi tải danh sách biến động nhân sự');
     }
-    return json.decisions || [];
+    return {
+      decisions: json.decisions || [],
+      expiredDispatches: json.expiredDispatches || [],
+    };
   },
 
   async createAppointment(
@@ -263,7 +278,7 @@ export const api = {
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      throw new Error(json.error || 'Lỗi tạo quyết định');
+      throw new Error(json.error || 'Lỗi tạo quyết định biến động');
     }
     return { decision: json.decision, message: json.message };
   },
@@ -280,7 +295,56 @@ export const api = {
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      throw new Error(json.error || 'Lỗi cập nhật quyết định');
+      throw new Error(json.error || 'Lỗi cập nhật biến động nhân sự');
+    }
+    return { decision: json.decision, message: json.message };
+  },
+
+  async submitAppointment(
+    id: string,
+    userRole: UserRole = 'admin'
+  ): Promise<{ decision: AppointmentDecision; message: string }> {
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/submit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-user-role': userRole },
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi gửi duyệt quyết định');
+    }
+    return { decision: json.decision, message: json.message };
+  },
+
+  async approveAppointment(
+    id: string,
+    approverName = '',
+    userRole: UserRole = 'admin'
+  ): Promise<{ decision: AppointmentDecision; message: string }> {
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-user-role': userRole },
+      body: JSON.stringify({ approverName }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi phê duyệt quyết định');
+    }
+    return { decision: json.decision, message: json.message };
+  },
+
+  async cancelAppointment(
+    id: string,
+    cancelReason = '',
+    userRole: UserRole = 'admin'
+  ): Promise<{ decision: AppointmentDecision; message: string }> {
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-user-role': userRole },
+      body: JSON.stringify({ cancelReason }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi hủy quyết định');
     }
     return { decision: json.decision, message: json.message };
   },
@@ -292,40 +356,509 @@ export const api = {
     });
     const json = await res.json();
     if (!res.ok || !json.success) {
-      throw new Error(json.error || 'Lỗi xóa quyết định');
+      throw new Error(json.error || 'Lỗi xóa biến động nhân sự');
     }
   },
 
-  async getPositionHistories(params?: { employeeId?: string; search?: string }): Promise<PositionHistoryItem[]> {
+  async getMovementLogs(id: string): Promise<MovementLogItem[]> {
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/logs`);
+    const json = await res.json();
+    if (!res.ok || !json.success) return [];
+    return json.logs || [];
+  },
+
+  async getPositionHistories(params?: {
+    employeeId?: string;
+    search?: string;
+    movementType?: string;
+  }): Promise<PositionHistoryItem[]> {
     const qs = new URLSearchParams();
     if (params?.employeeId) qs.set('employeeId', params.employeeId);
     if (params?.search) qs.set('search', params.search);
+    if (params?.movementType) qs.set('movementType', params.movementType);
     const res = await fetch(`${API_BASE}/appointments/position-histories${qs.toString() ? `?${qs.toString()}` : ''}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
-      throw new Error(json.error || 'Lỗi tải lịch sử chức vụ');
+      throw new Error(json.error || 'Lỗi tải lịch sử biến động');
     }
     return json.histories || [];
   },
 
   async getEmployeePositionHistory(employeeId: string): Promise<{
-    employee: { id: string; msnv: string; fullName: string; department: string; chucVu: string; ngayVao: string };
+    employee: { id: string; msnv: string; fullName: string; department: string; donVi?: string; chucVu: string; congViec?: string; ngayVao: string };
     histories: PositionHistoryItem[];
     decisions: AppointmentDecision[];
+    logs: MovementLogItem[];
   }> {
     const res = await fetch(`${API_BASE}/appointments/by-employee/${encodeURIComponent(employeeId)}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
-      throw new Error(json.error || 'Lỗi tải quá trình công tác chức vụ');
+      throw new Error(json.error || 'Lỗi tải lịch sử biến động nhân sự');
     }
     return {
       employee: json.employee,
       histories: json.histories || [],
       decisions: json.decisions || [],
+      logs: json.logs || [],
     };
   },
 
   getAppointmentAttachmentUrl(id: string, download = false): string {
     return `${API_BASE}/appointments/${encodeURIComponent(id)}/attachment${download ? '?download=1' : ''}`;
+  },
+
+  // ===========================================================================
+  // HỘI NHẬP NHÂN SỰ (ONBOARDING WAITLIST)
+  // ===========================================================================
+  async getOnboardingDocumentTypes(): Promise<OnboardingDocumentType[]> {
+    const res = await fetch(`${API_BASE}/onboarding/document-types`);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi tải danh mục giấy tờ hội nhập');
+    }
+    return json.documentTypes || [];
+  },
+
+  async checkOnboardingCccd(cccd: string, excludeId?: string): Promise<OnboardingCccdCheckResult> {
+    const qs = excludeId ? `?excludeId=${encodeURIComponent(excludeId)}` : '';
+    const res = await fetch(`${API_BASE}/onboarding/check-cccd/${encodeURIComponent(cccd.trim())}${qs}`);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi kiểm tra CCCD');
+    }
+    return json;
+  },
+
+  async getOnboardingCandidates(params?: {
+    search?: string;
+    status?: string;
+    docStatus?: string;
+    viTri?: string;
+    fromDate?: string;
+    toDate?: string;
+    scheduleFilter?: string;
+    trainingPlanId?: string;
+  }): Promise<{ candidates: OnboardingCandidate[]; summary: OnboardingSummary }> {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.docStatus) qs.set('docStatus', params.docStatus);
+    if (params?.viTri) qs.set('viTri', params.viTri);
+    if (params?.fromDate) qs.set('fromDate', params.fromDate);
+    if (params?.toDate) qs.set('toDate', params.toDate);
+    if (params?.scheduleFilter) qs.set('scheduleFilter', params.scheduleFilter);
+    if (params?.trainingPlanId) qs.set('trainingPlanId', params.trainingPlanId);
+    const res = await fetch(`${API_BASE}/onboarding/candidates${qs.toString() ? `?${qs.toString()}` : ''}`);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi tải danh sách chờ hội nhập');
+    }
+    return {
+      candidates: json.candidates || [],
+      summary: json.summary || {
+        totalCount: 0,
+        waitingCount: 0,
+        convertedCount: 0,
+        dueTodayCount: 0,
+        overdueCount: 0,
+        missingDocsCount: 0,
+      },
+    };
+  },
+
+  async getOnboardingCandidateDetail(id: string): Promise<{
+    candidate: OnboardingCandidate;
+    documents: OnboardingCandidateDocument[];
+    callLogs: OnboardingCallLog[];
+    statusLogs: OnboardingStatusLog[];
+  }> {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(id)}`);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi tải chi tiết hồ sơ ứng viên');
+    }
+    return {
+      candidate: json.candidate,
+      documents: json.documents || [],
+      callLogs: json.callLogs || [],
+      statusLogs: json.statusLogs || [],
+    };
+  },
+
+  async createOnboardingCandidate(
+    payload: Omit<Partial<OnboardingCandidate>, 'documents'> & {
+      documents?: Array<{ docTypeId: string; isSubmitted: boolean; note?: string }>;
+    },
+    userRole: UserRole = 'admin'
+  ): Promise<OnboardingCandidate> {
+    const res = await fetch(`${API_BASE}/onboarding/candidates`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi tạo hồ sơ chờ hội nhập');
+    }
+    return json.candidate;
+  },
+
+  async updateOnboardingCandidate(
+    id: string,
+    payload: Partial<OnboardingCandidate> & { statusReason?: string },
+    userRole: UserRole = 'admin'
+  ): Promise<OnboardingCandidate> {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi cập nhật hồ sơ ứng viên');
+    }
+    return json.candidate;
+  },
+
+  async deleteOnboardingCandidate(id: string, userRole: UserRole = 'admin'): Promise<void> {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'x-user-role': userRole },
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi xóa hồ sơ ứng viên');
+    }
+  },
+
+  async updateOnboardingDocuments(
+    candidateId: string,
+    documents: Array<{
+      docTypeId: string;
+      docName?: string;
+      isSubmitted: boolean;
+      note?: string;
+      fileDataBase64?: string;
+      fileName?: string;
+      fileMime?: string;
+      removeFile?: boolean;
+    }>,
+    updatedBy?: string,
+    userRole: UserRole = 'admin'
+  ): Promise<{ docStatus: string; documents: OnboardingCandidateDocument[] }> {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/documents`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify({ documents, updatedBy }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi cập nhật giấy tờ hồ sơ');
+    }
+    return {
+      docStatus: json.docStatus,
+      documents: json.documents || [],
+    };
+  },
+
+  getOnboardingDocFileUrl(docId: string, download = false): string {
+    return `${API_BASE}/onboarding/documents/${encodeURIComponent(docId)}/file${download ? '?download=1' : ''}`;
+  },
+
+  async addOnboardingCallLog(
+    candidateId: string,
+    payload: {
+      calledAt?: string;
+      callerName: string;
+      callResult: string;
+      note?: string;
+      nextContactDate?: string | null;
+      updateNextContactDate?: boolean;
+      newStatus?: string;
+    },
+    userRole: UserRole = 'admin'
+  ): Promise<{ candidate: OnboardingCandidate; callLogs: OnboardingCallLog[] }> {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/call-logs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi lưu lịch sử cuộc gọi');
+    }
+    return {
+      candidate: json.candidate,
+      callLogs: json.callLogs || [],
+    };
+  },
+
+  async updateOnboardingSchedule(
+    candidateId: string,
+    nextContactDate: string | null,
+    updatedBy?: string,
+    userRole: UserRole = 'admin'
+  ): Promise<OnboardingCandidate> {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/schedule`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify({ nextContactDate, updatedBy }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi cập nhật lịch liên hệ');
+    }
+    return json.candidate;
+  },
+
+  async updateOnboardingStatus(
+    candidateId: string,
+    status: string,
+    reason?: string,
+    changedBy?: string,
+    userRole: UserRole = 'admin'
+  ): Promise<OnboardingCandidate> {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/status`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify({ status, reason, changedBy }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi cập nhật trạng thái ứng viên');
+    }
+    return json.candidate;
+  },
+
+  async getNextMsnv(): Promise<string> {
+    const res = await fetch(`${API_BASE}/onboarding/next-msnv`);
+    const json = await res.json();
+    return json.nextMsnv || '91001';
+  },
+
+  async getOnboardingHeadcountSummary(): Promise<Array<{ department: string; activeCount: number }>> {
+    const res = await fetch(`${API_BASE}/onboarding/headcount-summary`);
+    const json = await res.json();
+    return json.headcount || [];
+  },
+
+  async convertOnboardingToEmployee(
+    candidateId: string,
+    payload: {
+      msnv: string;
+      divisionId?: string;
+      khoi?: string;
+      departmentId?: string;
+      phongBan: string;
+      kyHieuPb?: string;
+      subDepartmentId?: string;
+      phongBanCon?: string;
+      department: string;
+      chucVu: string;
+      congViec: string;
+      joinDate: string;
+      donVi?: string;
+      tinhTrang?: string;
+      loaiHd?: string;
+      convertedBy?: string;
+    },
+    userRole: UserRole = 'admin'
+  ): Promise<{ candidate: OnboardingCandidate; employee: Employee; message: string }> {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/convert`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi tiếp nhận nhân sự chính thức');
+    }
+    return json;
+  },
+
+  // ===========================================================================
+  // KẾ HOẠCH ĐÀO TẠO (TRAINING PLANS)
+  // ===========================================================================
+  async getTrainingPlans(params?: {
+    search?: string;
+    status?: string;
+  }): Promise<{ plans: TrainingPlan[]; summary: TrainingPlanSummary }> {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set('search', params.search);
+    if (params?.status) qs.set('status', params.status);
+    const res = await fetch(`${API_BASE}/training-plans${qs.toString() ? `?${qs.toString()}` : ''}`);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi tải danh sách kế hoạch đào tạo');
+    }
+    return {
+      plans: json.plans || [],
+      summary: json.summary || { totalPlans: 0, totalTarget: 0, totalRecruited: 0, totalShortage: 0 },
+    };
+  },
+
+  async getTrainingPlanDetail(id: string): Promise<{
+    plan: TrainingPlan;
+    candidates: Array<OnboardingCandidate & { isCounted: boolean }>;
+  }> {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(id)}`);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi tải chi tiết kế hoạch đào tạo');
+    }
+    return {
+      plan: json.plan,
+      candidates: json.candidates || [],
+    };
+  },
+
+  async createTrainingPlan(
+    payload: Partial<TrainingPlan>,
+    userRole: UserRole = 'admin'
+  ): Promise<TrainingPlan> {
+    const res = await fetch(`${API_BASE}/training-plans`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi tạo kế hoạch đào tạo');
+    }
+    return json.plan;
+  },
+
+  async updateTrainingPlan(
+    id: string,
+    payload: Partial<TrainingPlan>,
+    userRole: UserRole = 'admin'
+  ): Promise<TrainingPlan> {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi cập nhật kế hoạch đào tạo');
+    }
+    return json.plan;
+  },
+
+  async deleteTrainingPlan(id: string, userRole: UserRole = 'admin'): Promise<void> {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'x-user-role': userRole },
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi xóa kế hoạch đào tạo');
+    }
+  },
+
+  async assignCandidatesToTrainingPlan(
+    planId: string,
+    candidateIds: string[],
+    userRole: UserRole = 'admin'
+  ): Promise<TrainingPlan> {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(planId)}/assign-candidates`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify({ candidateIds }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi thêm ứng viên vào kế hoạch đào tạo');
+    }
+    return json.plan;
+  },
+
+  async removeCandidateFromTrainingPlan(
+    planId: string,
+    candidateId: string,
+    userRole: UserRole = 'admin'
+  ): Promise<TrainingPlan> {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(planId)}/remove-candidate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify({ candidateId }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi loại bỏ ứng viên khỏi kế hoạch đào tạo');
+    }
+    return json.plan;
+  },
+
+  async deployTrainingPlan(
+    planId: string,
+    payload: {
+      loaiHd: string;
+      joinDate: string;
+      donVi?: string;
+      divisionId?: string;
+      khoi?: string;
+      departmentId?: string;
+      phongBan?: string;
+      subDepartmentId?: string;
+      phongBanCon?: string;
+      chucVu?: string;
+      congViec?: string;
+      deployedBy?: string;
+    },
+    userRole: UserRole = 'admin'
+  ): Promise<{
+    plan: TrainingPlan;
+    deployedCount: number;
+    deployedEmployees: Employee[];
+    skippedCandidates: Array<{ id: string; fullName: string; reason: string }>;
+    message: string;
+  }> {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(planId)}/deploy`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-user-role': userRole,
+      },
+      body: JSON.stringify(payload),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || 'Lỗi triển khai kế hoạch hội nhập');
+    }
+    return json;
   },
 };

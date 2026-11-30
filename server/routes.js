@@ -6,6 +6,8 @@ import { pool } from './db.js';
 import { convertDocxToFormattedHtml } from './docxParser.js';
 import workHistoryRouter from './workHistoryRoutes.js';
 import appointmentRouter, { syncDueAppointmentDecisions } from './appointmentRoutes.js';
+import onboardingRouter from './onboardingRoutes.js';
+import trainingPlanRouter from './trainingPlanRoutes.js';
 
 const router = express.Router();
 const WORKSPACE_ID = 'workspace_vietsun_dong_nai_v1';
@@ -14,6 +16,10 @@ const WORKSPACE_ID = 'workspace_vietsun_dong_nai_v1';
 router.use(workHistoryRouter);
 // Tích hợp router Quản lý Bổ nhiệm & Miễn nhiệm
 router.use(appointmentRouter);
+// Tích hợp router Hội nhập nhân sự (Onboarding Waitlist)
+router.use(onboardingRouter);
+// Tích hợp router Kế hoạch đào tạo (Training Plans)
+router.use(trainingPlanRouter);
 
 // Chuẩn hóa tiếng Việt: xử lý triệt để lỗi tách dấu, lỗi VIQR, và chuẩn hóa Unicode sang dạng dựng sẵn NFC
 export function cleanVietnameseDiacritics(str) {
@@ -277,7 +283,8 @@ router.get('/workspace', async (req, res) => {
                default_paper_size AS "defaultPaperSize", default_cols AS "defaultCols",
                default_rows AS "defaultRows", default_gap_mm::float AS "defaultGapMm",
                default_margin_mm::float AS "defaultMarginMm", card_width_mm::float AS "cardWidthMm",
-               card_height_mm::float AS "cardHeightMm", owner_id AS "ownerId",
+               card_height_mm::float AS "cardHeightMm", COALESCE(custom_script, '') AS "customScript",
+               owner_id AS "ownerId",
                created_at AS "createdAt", updated_at AS "updatedAt"
         FROM app_settings
         LIMIT 1
@@ -1442,7 +1449,11 @@ router.get('/contracts', async (req, res) => {
           e.photo_url AS "photoUrl",
           e.tinh_trang AS "employeeStatus"
         FROM employees e
-        WHERE (e.da_ky_hop_dong = true OR TRIM(COALESCE(e.so_hd, '')) <> '')
+        WHERE (
+          e.da_ky_hop_dong = true
+          OR TRIM(COALESCE(e.so_hd, '')) <> ''
+          OR UPPER(TRIM(COALESCE(e.loai_hd, ''))) IN ('HĐTV', 'HĐĐT', 'HDDT')
+        )
           AND NOT EXISTS (
             SELECT 1 FROM contracts c2
             WHERE c2.employee_id = e.id
@@ -2347,31 +2358,38 @@ router.post('/employees/batch-upsert', async (req, res) => {
             f.kyHieuPb = targetDept.code;
           }
         } else {
-          departmentId = `dept_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
-          let deptCode = (f.kyHieuPb || '').trim().toUpperCase();
-          if (!deptCode) {
-            deptCode = generateDeptCode(rawDept);
+          // Không tạo phòng ban Cấp 2 trùng nếu tên này đã là Phòng ban con (Cấp 3)
+          const existingSubAsDept = subDeptMapByName.get(rawDept.toLowerCase());
+          if (existingSubAsDept) {
+            departmentId = existingSubAsDept.department_id || '';
+            subDepartmentId = subDepartmentId || existingSubAsDept.id;
+          } else {
+            departmentId = `dept_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+            let deptCode = (f.kyHieuPb || '').trim().toUpperCase();
+            if (!deptCode) {
+              deptCode = generateDeptCode(rawDept);
+            }
+            let uniqueCode = deptCode;
+            let codeCounter = 1;
+            while (existingDeptCodes.has(uniqueCode)) {
+              uniqueCode = `${deptCode}${codeCounter++}`;
+            }
+            existingDeptCodes.add(uniqueCode);
+            f.kyHieuPb = uniqueCode;
+
+            const maxDeptRes = await client.query('SELECT COALESCE(MAX(order_index), 0) AS max_idx FROM departments');
+            const nextDeptIdx = (parseInt(maxDeptRes.rows[0]?.max_idx, 10) || 0) + 1;
+
+            await client.query(`
+              INSERT INTO departments (id, division_id, code, name, description, status, order_index, owner_id)
+              VALUES ($1, $2, $3, $4, '', 'active', $5, $6)
+              ON CONFLICT DO NOTHING
+            `, [departmentId, divisionId || null, uniqueCode, rawDept, nextDeptIdx, f.ownerId || WORKSPACE_ID]);
+
+            targetDept = { id: departmentId, division_id: divisionId, name: rawDept, code: uniqueCode };
+            deptMapByName.set(deptKeyScoped, targetDept);
+            deptMapByName.set(deptKeyGlobal, targetDept);
           }
-          let uniqueCode = deptCode;
-          let codeCounter = 1;
-          while (existingDeptCodes.has(uniqueCode)) {
-            uniqueCode = `${deptCode}${codeCounter++}`;
-          }
-          existingDeptCodes.add(uniqueCode);
-          f.kyHieuPb = uniqueCode;
-
-          const maxDeptRes = await client.query('SELECT COALESCE(MAX(order_index), 0) AS max_idx FROM departments');
-          const nextDeptIdx = (parseInt(maxDeptRes.rows[0]?.max_idx, 10) || 0) + 1;
-
-          await client.query(`
-            INSERT INTO departments (id, division_id, code, name, description, status, order_index, owner_id)
-            VALUES ($1, $2, $3, $4, '', 'active', $5, $6)
-            ON CONFLICT DO NOTHING
-          `, [departmentId, divisionId || null, uniqueCode, rawDept, nextDeptIdx, f.ownerId || WORKSPACE_ID]);
-
-          targetDept = { id: departmentId, division_id: divisionId, name: rawDept, code: uniqueCode };
-          deptMapByName.set(deptKeyScoped, targetDept);
-          deptMapByName.set(deptKeyGlobal, targetDept);
         }
       }
 
@@ -2670,21 +2688,23 @@ router.post('/employees/sync-vietsun', async (req, res) => {
 
     await client.query('BEGIN');
 
-    // 1. Đồng bộ và cache danh mục departments
+    // 1. Đồng bộ và cache danh mục departments & sub_departments
     const deptRes = await client.query('SELECT id, division_id, name, code FROM departments');
     const deptMapByName = new Map();
     deptRes.rows.forEach((d) => {
       deptMapByName.set(d.name.trim().toLowerCase(), d);
     });
+    const subDeptRes = await client.query('SELECT id, department_id, name FROM sub_departments');
+    const subDeptNameSet = new Set(subDeptRes.rows.map((s) => s.name.trim().toLowerCase()));
     const existingDeptCodes = new Set(deptRes.rows.map((d) => (d.code || '').trim().toUpperCase()).filter(Boolean));
 
     let newDepartmentsCount = 0;
 
-    // Tự động kiểm tra và thêm các bộ phận mới từ API nếu cần
+    // Tự động kiểm tra và thêm các bộ phận mới từ API nếu cần (chỉ thêm nếu chưa tồn tại ở cả Cấp 2 và Cấp 3)
     if (createDepartments) {
       for (const rEmp of remoteEmployees) {
         const deptName = (rEmp.department || '').trim();
-        if (deptName && !deptMapByName.has(deptName.toLowerCase())) {
+        if (deptName && !deptMapByName.has(deptName.toLowerCase()) && !subDeptNameSet.has(deptName.toLowerCase())) {
           const newDeptId = `dept_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
           let deptCode = generateDeptCode(deptName);
           let uniqueCode = deptCode;
@@ -4542,9 +4562,9 @@ router.post('/settings', async (req, res) => {
       INSERT INTO app_settings (
         id, company_name, company_branch, company_sub_name, logo_url,
         default_paper_size, default_cols, default_rows, default_gap_mm, default_margin_mm,
-        card_width_mm, card_height_mm, owner_id, updated_at
+        card_width_mm, card_height_mm, custom_script, owner_id, updated_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, CURRENT_TIMESTAMP)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CURRENT_TIMESTAMP)
       ON CONFLICT (id) DO UPDATE
       SET company_name = EXCLUDED.company_name,
           company_branch = EXCLUDED.company_branch,
@@ -4557,13 +4577,15 @@ router.post('/settings', async (req, res) => {
           default_margin_mm = EXCLUDED.default_margin_mm,
           card_width_mm = EXCLUDED.card_width_mm,
           card_height_mm = EXCLUDED.card_height_mm,
+          custom_script = EXCLUDED.custom_script,
           updated_at = CURRENT_TIMESTAMP
       RETURNING id, company_name AS "companyName", company_branch AS "companyBranch",
                 company_sub_name AS "companySubName", logo_url AS "logoUrl",
                 default_paper_size AS "defaultPaperSize", default_cols AS "defaultCols",
                 default_rows AS "defaultRows", default_gap_mm::float AS "defaultGapMm",
                 default_margin_mm::float AS "defaultMarginMm", card_width_mm::float AS "cardWidthMm",
-                card_height_mm::float AS "cardHeightMm", owner_id AS "ownerId",
+                card_height_mm::float AS "cardHeightMm", COALESCE(custom_script, '') AS "customScript",
+                owner_id AS "ownerId",
                 created_at AS "createdAt", updated_at AS "updatedAt"
     `, [
       id,
@@ -4578,6 +4600,7 @@ router.post('/settings', async (req, res) => {
       s.defaultMarginMm || 0,
       s.cardWidthMm || 85.6,
       s.cardHeightMm || 54.0,
+      typeof s.customScript === 'string' ? s.customScript : '',
       s.ownerId || WORKSPACE_ID,
     ]);
 

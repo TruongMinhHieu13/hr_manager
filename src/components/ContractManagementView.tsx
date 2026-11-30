@@ -142,7 +142,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
   const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [salaryFilter, setSalaryFilter] = useState<'all' | 'has_salary' | 'no_salary'>('all');
-  const [signingFilter, setSigningFilter] = useState<'all' | 'signed' | 'unsigned'>('signed');
+  const [signingFilter, setSigningFilter] = useState<'all' | 'signed' | 'unsigned'>('all');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(20);
 

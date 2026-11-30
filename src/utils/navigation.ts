@@ -8,12 +8,16 @@ import { ActiveTab } from '../types';
 export const TAB_TO_PATH: Record<ActiveTab, string> = {
   dashboard: '/dashboard',
   employees: '/employees',
+  onboarding: '/onboarding',
+  training_plans: '/training-plans',
   departments: '/departments',
   expiring_contracts: '/expiring-contracts',
   birthdays: '/birthdays',
   probation_contracts: '/probation-contracts',
   training_contracts: '/training-contracts',
   created_contracts: '/created-contracts',
+  personnel_movements: '/personnel-movements',
+  movement_histories: '/movement-histories',
   appointments: '/appointments',
   dismissals: '/dismissals',
   position_histories: '/position-histories',
@@ -24,21 +28,24 @@ export const TAB_TO_PATH: Record<ActiveTab, string> = {
   print: '/print',
   history: '/history',
   settings: '/settings',
-  ai_rules: '/ai-rules',
 };
 
 export const TAB_TITLES: Record<ActiveTab, string> = {
   dashboard: 'Dashboard - VietSun HRM',
   employees: 'Quản lý nhân viên - VietSun HRM',
+  onboarding: 'Hội nhập nhân sự (Danh sách chờ) - VietSun HRM',
+  training_plans: 'Kế hoạch hội nhập - VietSun HRM',
   departments: 'Cơ cấu tổ chức & Phòng ban - VietSun HRM',
   expiring_contracts: 'Hợp đồng sắp hết hạn - VietSun HRM',
   birthdays: 'Sinh nhật trong tháng - VietSun HRM',
   probation_contracts: 'Hợp đồng thử việc (HĐTV) - VietSun HRM',
   training_contracts: 'Hợp đồng đào tạo nghề (HĐĐT) - VietSun HRM',
   created_contracts: 'Hợp đồng đã tạo - VietSun HRM',
-  appointments: 'Quyết định bổ nhiệm - VietSun HRM',
-  dismissals: 'Quyết định miễn nhiệm - VietSun HRM',
-  position_histories: 'Lịch sử chức vụ nhân sự - VietSun HRM',
+  personnel_movements: 'Quản lý biến động nhân sự - VietSun HRM',
+  movement_histories: 'Lịch sử biến động nhân sự - VietSun HRM',
+  appointments: 'Quản lý biến động nhân sự - VietSun HRM',
+  dismissals: 'Quản lý biến động nhân sự - VietSun HRM',
+  position_histories: 'Lịch sử biến động nhân sự - VietSun HRM',
   resignation: 'Nhân sự nghỉ việc - VietSun HRM',
   document_templates: 'Mẫu văn bản - VietSun HRM',
   face_crop: 'Cắt ảnh thẻ & Tách nền - VietSun HRM',
@@ -46,7 +53,6 @@ export const TAB_TITLES: Record<ActiveTab, string> = {
   print: 'In thẻ nhân viên - VietSun HRM',
   history: 'Lịch sử in & Import - VietSun HRM',
   settings: 'Cài đặt hệ thống - VietSun HRM',
-  ai_rules: 'Quy tắc AI Code - VietSun HRM',
 };
 
 // Bản đồ ánh xạ tất cả slug (tiếng Anh, tiếng Việt, gạch dưới, gạch ngang) sang ActiveTab
@@ -64,6 +70,19 @@ const SLUG_TO_TAB_MAP: Record<string, ActiveTab> = {
   employee: 'employees',
   'nhan-vien': 'employees',
   nhanvien: 'employees',
+
+  // Onboarding
+  onboarding: 'onboarding',
+  'hoi-nhap': 'onboarding',
+  hoinhap: 'onboarding',
+  'cho-hoi-nhap': 'onboarding',
+  'danh-sach-cho-hoi-nhap': 'onboarding',
+
+  // Training Plans
+  'training-plans': 'training_plans',
+  training_plans: 'training_plans',
+  'ke-hoach-dao-tao': 'training_plans',
+  kehoachdaotao: 'training_plans',
 
   // Departments
   departments: 'departments',
@@ -106,17 +125,25 @@ const SLUG_TO_TAB_MAP: Record<string, ActiveTab> = {
   hopdongdatao: 'created_contracts',
   contracts: 'created_contracts',
 
-  // Appointments & Dismissals
-  appointments: 'appointments',
-  'bo-nhiem': 'appointments',
-  bonhiem: 'appointments',
-  dismissals: 'dismissals',
-  'mien-nhiem': 'dismissals',
-  miennhiem: 'dismissals',
-  'position-histories': 'position_histories',
-  position_histories: 'position_histories',
-  'lich-su-chuc-vu': 'position_histories',
-  lichsuchucvu: 'position_histories',
+  // Personnel Movements (Biến động nhân sự)
+  'personnel-movements': 'personnel_movements',
+  personnel_movements: 'personnel_movements',
+  'bien-dong-nhan-su': 'personnel_movements',
+  biendongnhansu: 'personnel_movements',
+  'movement-histories': 'movement_histories',
+  movement_histories: 'movement_histories',
+  'lich-su-bien-dong': 'movement_histories',
+  lichsubiendong: 'movement_histories',
+  appointments: 'personnel_movements',
+  'bo-nhiem': 'personnel_movements',
+  bonhiem: 'personnel_movements',
+  dismissals: 'personnel_movements',
+  'mien-nhiem': 'personnel_movements',
+  miennhiem: 'personnel_movements',
+  'position-histories': 'movement_histories',
+  position_histories: 'movement_histories',
+  'lich-su-chuc-vu': 'movement_histories',
+  lichsuchucvu: 'movement_histories',
 
   // Resignation & Work History
   resignation: 'resignation',
@@ -166,15 +193,6 @@ const SLUG_TO_TAB_MAP: Record<string, ActiveTab> = {
   'cai-dat': 'settings',
   caidat: 'settings',
   'thiet-lap': 'settings',
-
-  // AI Rules
-  'ai-rules': 'ai_rules',
-  ai_rules: 'ai_rules',
-  airules: 'ai_rules',
-  'quy-tac-ai': 'ai_rules',
-  quytacai: 'ai_rules',
-  'quy-tac-code': 'ai_rules',
-  quytaccode: 'ai_rules',
 };
 
 /**

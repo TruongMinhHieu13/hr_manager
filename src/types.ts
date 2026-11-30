@@ -273,6 +273,7 @@ export interface AppSettings {
   defaultMarginMm: number;
   cardWidthMm: number;
   cardHeightMm: number;
+  customScript?: string;
   ownerId: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -281,12 +282,16 @@ export interface AppSettings {
 export type ActiveTab =
   | 'dashboard'
   | 'employees'
+  | 'onboarding'
+  | 'training_plans'
   | 'departments'
   | 'expiring_contracts'
   | 'birthdays'
   | 'probation_contracts'
   | 'training_contracts'
   | 'created_contracts'
+  | 'personnel_movements'
+  | 'movement_histories'
   | 'appointments'
   | 'dismissals'
   | 'position_histories'
@@ -296,16 +301,14 @@ export type ActiveTab =
   | 'designer'
   | 'print'
   | 'history'
-  | 'settings'
-  | 'ai_rules';
+  | 'settings';
 
-export type DecisionType = 'bo_nhiem' | 'mien_nhiem';
+export type DecisionType = 'thuyen_chuyen' | 'bo_nhiem' | 'mien_nhiem' | 'dieu_dong';
 export type DecisionStatus =
-  | 'pending_effective'
-  | 'effective'
-  | 'dismissed'
-  | 'expired'
-  | 'replaced'
+  | 'draft'
+  | 'pending_approval'
+  | 'approved'
+  | 'executed'
   | 'cancelled';
 
 export type UserRole = 'admin' | 'hr' | 'user';
@@ -325,11 +328,24 @@ export interface AppointmentDecision {
   subDepartmentName?: string;
   previousPosition?: string;
   previousDepartment?: string;
+  previousBranch?: string;
+  newBranch?: string;
+  previousSubDepartment?: string;
+  newSubDepartment?: string;
   decisionNumber: string;
   signDate: string;
   effectiveDate: string;
   endDate?: string;
+  dispatchEndDate?: string;
+  durationText?: string;
+  isDispatchExpired?: boolean;
   signerName: string;
+  approverName?: string;
+  approvedBy?: string;
+  approvedAt?: string | null;
+  cancelledBy?: string;
+  cancelledAt?: string | null;
+  cancelReason?: string;
   reason?: string;
   notes?: string;
   attachmentName?: string;
@@ -344,14 +360,39 @@ export interface AppointmentDecision {
   updatedAt?: string;
 }
 
+export interface ExpiredDispatchAlert {
+  id: string;
+  msnv: string;
+  fullName: string;
+  departmentName: string;
+  newBranch?: string;
+  positionTitle: string;
+  dispatchEndDate: string;
+}
+
+export interface MovementLogItem {
+  id: string;
+  movement_id: string;
+  employee_id: string;
+  action: string;
+  actor_role: string;
+  note: string;
+  old_status: string;
+  new_status: string;
+  created_at: string;
+}
+
 export interface PositionHistoryItem {
   id: string;
   employeeId: string;
   msnv: string;
   fullName: string;
+  movementType?: DecisionType;
   positionTitle: string;
   previousPosition?: string;
   previousDepartment?: string;
+  previousBranch?: string;
+  newBranch?: string;
   divisionName?: string;
   departmentName: string;
   subDepartmentName?: string;
@@ -359,9 +400,15 @@ export interface PositionHistoryItem {
   dismissalDecisionId?: string | null;
   appointmentNumber?: string;
   dismissalNumber?: string;
+  decisionNumber?: string;
+  approverName?: string;
+  reason?: string;
+  decisionStatus?: DecisionStatus;
   startDate: string;
   endDate?: string;
   termEndDate?: string;
+  dispatchEndDate?: string;
+  durationText?: string;
   isCurrent: boolean;
   status: 'pending' | 'active' | 'replaced' | 'dismissed' | 'expired';
   note?: string;
@@ -674,6 +721,206 @@ export function generateDeptCode(name?: string): string {
   if (words.length === 1) return words[0].slice(0, 4).toUpperCase();
   const initials = words.map((w) => w[0]).join('').toUpperCase();
   return initials.slice(0, 6) || 'PB';
+}
+
+// =============================================================================
+// HỘI NHẬP NHÂN SỰ (ONBOARDING WAITLIST)
+// =============================================================================
+export const ONBOARDING_STATUSES = [
+  'Mới tiếp nhận',
+  'Chờ biên chế',
+  'Đang liên hệ',
+  'Chờ phản hồi ứng viên',
+  'Chờ bổ sung hồ sơ',
+  'Đủ điều kiện nhận việc',
+  'Đã nhận việc',
+  'Không còn nhu cầu',
+  'Không phù hợp',
+] as const;
+
+export type OnboardingStatus = (typeof ONBOARDING_STATUSES)[number];
+
+export const ONBOARDING_CALL_RESULTS = [
+  'Đã gọi – Ứng viên đồng ý tiếp tục chờ',
+  'Đã gọi – Ứng viên muốn đi làm ngay',
+  'Đã gọi – Ứng viên chưa có nhu cầu',
+  'Đã gọi – Ứng viên hẹn liên hệ lại',
+  'Không nghe máy',
+  'Không liên lạc được',
+  'Số điện thoại không đúng',
+  'Kết quả khác',
+] as const;
+
+export type OnboardingCallResult = (typeof ONBOARDING_CALL_RESULTS)[number];
+
+export interface OnboardingDocumentType {
+  id: string;
+  code: string;
+  name: string;
+  isRequired: boolean;
+  orderIndex: number;
+  isActive: boolean;
+}
+
+export interface OnboardingCandidateDocument {
+  id: string;
+  candidateId: string;
+  docTypeId: string;
+  docName: string;
+  isRequired: boolean;
+  isSubmitted: boolean;
+  submittedAt?: string | null;
+  fileName?: string;
+  filePath?: string;
+  fileMime?: string;
+  fileSize?: number;
+  note?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+}
+
+export interface OnboardingCallLog {
+  id: string;
+  candidateId: string;
+  calledAt: string;
+  callerName: string;
+  callResult: string;
+  note?: string;
+  nextContactDate?: string | null;
+  createdBy?: string;
+  createdAt?: string;
+}
+
+export interface OnboardingStatusLog {
+  id: string;
+  candidateId: string;
+  oldStatus: string;
+  newStatus: string;
+  changedBy: string;
+  changedAt: string;
+  reason?: string;
+  actionType?: string;
+}
+
+export interface OnboardingCandidate {
+  id: string;
+  fullName: string;
+  cccd: string;
+  ngayCapCccd?: string;
+  noiCapCccd?: string;
+  ngaySinh?: string;
+  gioiTinh?: string;
+  soDienThoai?: string;
+  email?: string;
+  diaChiThuongTru?: string;
+  diaChiHienTai?: string;
+  trinhDoHocVan?: string;
+  trinhDoChuyenMon?: string;
+  kinhNghiemLamViec?: string;
+  noiSinh?: string;
+  nguyenQuan?: string;
+  danToc?: string;
+  tonGiao?: string;
+  tinhTrangHonNhan?: string;
+  soCmndCu?: string;
+  photoUrl?: string;
+  viTriMongMuon?: string;
+  ghiChuHr?: string;
+  status: OnboardingStatus | string;
+  receivedDate?: string;
+  nextContactDate?: string | null;
+  lastCalledAt?: string | null;
+  lastCallResult?: string;
+  lastCallNote?: string;
+  callCount?: number;
+  docStatus: 'Đã đủ hồ sơ' | 'Chưa đủ hồ sơ' | string;
+  docUpdatedAt?: string | null;
+  docUpdatedBy?: string;
+  convertedEmployeeId?: string | null;
+  convertedMsnv?: string;
+  convertedAt?: string | null;
+  convertedBy?: string;
+  extraData?: Record<string, unknown>;
+  trainingPlanId?: string | null;
+  trainingPlanName?: string;
+  trainingPlanCode?: string;
+  createdBy?: string;
+  updatedBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  documents?: OnboardingCandidateDocument[];
+  missingDocs?: string[];
+  submittedCount?: number;
+  totalDocsCount?: number;
+}
+
+export interface OnboardingSummary {
+  totalCount: number;
+  waitingCount: number;
+  convertedCount: number;
+  dueTodayCount: number;
+  overdueCount: number;
+  missingDocsCount: number;
+}
+
+export interface OnboardingCccdCheckResult {
+  success: boolean;
+  status: 'new' | 'exists_in_employees' | 'exists_in_onboarding';
+  exists: boolean;
+  message: string;
+  employee?: {
+    id: string;
+    msnv: string;
+    fullName: string;
+    department?: string;
+    phongBan?: string;
+    chucVu?: string;
+    congViec?: string;
+    tinhTrang?: string;
+    ngayVao?: string;
+    soDienThoai?: string;
+    cccd?: string;
+  } | null;
+  candidate?: OnboardingCandidate | null;
+  callLogs?: OnboardingCallLog[];
+}
+
+// =============================================================================
+// KẾ HOẠCH ĐÀO TẠO (TRAINING PLANS)
+// =============================================================================
+export interface TrainingPlan {
+  id: string;
+  code: string;
+  name: string;
+  divisionId?: string;
+  divisionName?: string;
+  departmentId?: string;
+  departmentName?: string;
+  subDepartmentId?: string;
+  subDepartmentName?: string;
+  titleName?: string;
+  positionName?: string;
+  targetQuantity: number;
+  startDate?: string | null;
+  endDate?: string | null;
+  status: 'Đang triển khai' | 'Hoàn thành' | 'Tạm dừng' | 'Đã hủy' | string;
+  note?: string;
+  recruitedCount: number;
+  shortageCount: number;
+  waitingCount?: number;
+  convertedCount?: number;
+  excludedCount?: number;
+  createdBy?: string;
+  updatedBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface TrainingPlanSummary {
+  totalPlans: number;
+  totalTarget: number;
+  totalRecruited: number;
+  totalShortage: number;
 }
 
 

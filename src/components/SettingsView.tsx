@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Upload,
   BookOpen,
+  Code2,
 } from 'lucide-react';
 import { AppSettings } from '../types';
 
@@ -272,6 +273,48 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono-num"
               />
             </div>
+          </div>
+        </div>
+
+        {/* Section 3: Custom Script */}
+        <div className="space-y-3 pt-4 border-t border-slate-200">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-700">
+              <Code2 className="w-4 h-4" />
+              3. Script Tùy Chỉnh (Custom Script)
+            </div>
+            {draft.customScript && (
+              <button
+                type="button"
+                onClick={() => setDraft({ ...draft, customScript: '' })}
+                className="text-xs text-red-600 hover:underline cursor-pointer"
+              >
+                Xóa script
+              </button>
+            )}
+          </div>
+
+          <div className="text-xs">
+            <label
+              htmlFor="custom-script-input"
+              className="block font-semibold text-slate-700 mb-1"
+            >
+              Script tùy chỉnh (Custom Script)
+            </label>
+            <textarea
+              id="custom-script-input"
+              rows={6}
+              value={draft.customScript ?? ''}
+              onChange={(e) =>
+                setDraft({ ...draft, customScript: e.target.value })
+              }
+              spellCheck={false}
+              placeholder={'Nhập mã JavaScript thuần hoặc thẻ <script>...</script> / HTML để nhúng khi mở ứng dụng...'}
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono text-xs leading-relaxed bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+            />
+            <p className="text-[11px] text-slate-500 mt-1.5">
+              Đoạn script sẽ được lưu vào cơ sở dữ liệu và tự động nhúng chạy trên trình duyệt khi mở ứng dụng. Chỉ sử dụng mã từ nguồn đáng tin cậy.
+            </p>
           </div>
         </div>
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Printer,
@@ -12,15 +12,22 @@ import {
   Clock,
   AlertTriangle,
   ExternalLink,
+  ArrowRightLeft,
+  UserMinus,
+  Send,
+  XCircle,
+  History,
 } from 'lucide-react';
 import { Document, Packer, Paragraph, TextRun, AlignmentType } from 'docx';
-import { AppSettings, AppointmentDecision } from '../types';
+import { AppSettings, AppointmentDecision, MovementLogItem, UserRole } from '../types';
 import { api } from '../api';
 
 interface AppointmentDetailModalProps {
   decision: AppointmentDecision | null;
   appSettings?: AppSettings | null;
+  userRole?: UserRole;
   onClose: () => void;
+  onActionSuccess?: (message: string) => void;
 }
 
 function formatVnDate(iso?: string) {
@@ -30,41 +37,48 @@ function formatVnDate(iso?: string) {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
-function getStatusBadge(status: AppointmentDecision['status']) {
+const TYPE_LABEL: Record<AppointmentDecision['decisionType'], string> = {
+  thuyen_chuyen: 'Thuyên chuyển nhân viên',
+  bo_nhiem: 'Bổ nhiệm chức vụ',
+  mien_nhiem: 'Miễn nhiệm chức vụ',
+  dieu_dong: 'Điều động nhân viên',
+};
+
+export function getMovementStatusBadge(status: AppointmentDecision['status']) {
   switch (status) {
-    case 'pending_effective':
+    case 'draft':
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
-          <Clock className="w-3.5 h-3.5" /> Chờ hiệu lực
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700">
+          Bản nháp
         </span>
       );
-    case 'effective':
+    case 'pending_approval':
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
-          <CheckCircle2 className="w-3.5 h-3.5" /> Đang hiệu lực
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+          <Clock className="w-3.5 h-3.5" /> Chờ phê duyệt
         </span>
       );
-    case 'dismissed':
+    case 'approved':
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
-          <AlertTriangle className="w-3.5 h-3.5" /> Đã miễn nhiệm
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+          <CheckCircle2 className="w-3.5 h-3.5" /> Đã phê duyệt
         </span>
       );
-    case 'replaced':
+    case 'executed':
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">
-          Đã chuyển chức vụ
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+          <CheckCircle2 className="w-3.5 h-3.5" /> Đã thực hiện
         </span>
       );
-    case 'expired':
+    case 'cancelled':
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-orange-100 text-orange-800">
-          Hết nhiệm kỳ
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
+          <XCircle className="w-3.5 h-3.5" /> Đã hủy
         </span>
       );
     default:
       return (
-        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
+        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
           {status}
         </span>
       );
@@ -74,15 +88,48 @@ function getStatusBadge(status: AppointmentDecision['status']) {
 export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
   decision,
   appSettings,
+  userRole = 'admin',
   onClose,
+  onActionSuccess,
 }) => {
   const [exporting, setExporting] = useState(false);
+  const [actionLoading, setActionLoading] = useState(false);
+  const [logs, setLogs] = useState<MovementLogItem[]>([]);
+
+  useEffect(() => {
+    if (!decision) {
+      setLogs([]);
+      return;
+    }
+    api.getMovementLogs(decision.id).then(setLogs).catch(() => setLogs([]));
+  }, [decision]);
 
   if (!decision) return null;
 
-  const isAppointment = decision.decisionType === 'bo_nhiem';
+  const canAct = userRole === 'admin' || userRole === 'hr';
   const companyName = appSettings?.companyName || 'CÔNG TY CP ĐẦU TƯ MẶT TRỜI VIỆT';
   const companyBranch = appSettings?.companyBranch || 'VIETSUN ĐỒNG NAI';
+
+  const handleWorkflowAction = async (action: 'submit' | 'approve' | 'cancel') => {
+    try {
+      setActionLoading(true);
+      let res;
+      if (action === 'submit') {
+        res = await api.submitAppointment(decision.id, userRole);
+      } else if (action === 'approve') {
+        res = await api.approveAppointment(decision.id, decision.approverName || '', userRole);
+      } else {
+        const cancelReason = window.prompt('Nhập lý do hủy quyết định (nếu có):') || '';
+        res = await api.cancelAppointment(decision.id, cancelReason, userRole);
+      }
+      if (onActionSuccess) onActionSuccess(res.message);
+      onClose();
+    } catch (err: any) {
+      alert(err.message || 'Không thể thực hiện thao tác.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   const handlePrintDecision = () => {
     const win = window.open('', '_blank', 'width=900,height=1000');
@@ -93,19 +140,23 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
     const month = signParts[1] || '...';
     const year = signParts[0] || '....';
 
-    const titleText = isAppointment
-      ? `V/v: Bổ nhiệm cán bộ`
-      : `V/v: Miễn nhiệm chức vụ cán bộ`;
-
-    const article1 = isAppointment
-      ? `Bổ nhiệm Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) giữ chức vụ: <strong>${decision.positionTitle}</strong> tại đơn vị: <strong>${decision.departmentName}</strong>.`
-      : `Miễn nhiệm chức vụ: <strong>${decision.positionTitle}</strong> tại đơn vị: <strong>${decision.departmentName}</strong> đối với Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>).${decision.reason ? `<br/>Lý do miễn nhiệm: ${decision.reason}.` : ''}`;
+    const titleText = `V/v: ${TYPE_LABEL[decision.decisionType]}`;
+    let article1 = '';
+    if (decision.decisionType === 'bo_nhiem') {
+      article1 = `Bổ nhiệm Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) giữ chức vụ: <strong>${decision.positionTitle}</strong> tại đơn vị: <strong>${decision.departmentName}</strong>.`;
+    } else if (decision.decisionType === 'mien_nhiem') {
+      article1 = `Miễn nhiệm chức vụ: <strong>${decision.positionTitle}</strong> tại đơn vị: <strong>${decision.departmentName}</strong> đối với Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>).`;
+    } else if (decision.decisionType === 'thuyen_chuyen') {
+      article1 = `Thuyên chuyển Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) từ đơn vị <strong>${decision.previousDepartment || '—'}</strong> sang công tác tại đơn vị: <strong>${decision.departmentName}</strong>${decision.newBranch ? ` (Chi nhánh: <strong>${decision.newBranch}</strong>)` : ''} với chức vụ/vị trí: <strong>${decision.positionTitle || decision.previousPosition || '—'}</strong>.`;
+    } else {
+      article1 = `Điều động Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) đến công tác tại đơn vị: <strong>${decision.departmentName}</strong>${decision.newBranch ? ` (Chi nhánh: <strong>${decision.newBranch}</strong>)` : ''} với vị trí: <strong>${decision.positionTitle || decision.previousPosition || '—'}</strong>${decision.durationText ? ` trong thời hạn <strong>${decision.durationText}</strong>` : ''}.`;
+    }
 
     const html = `<!DOCTYPE html>
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <title>Quyết định ${decision.decisionNumber}</title>
+  <title>${TYPE_LABEL[decision.decisionType]}</title>
   <style>
     body { font-family: "Times New Roman", serif; font-size: 14pt; line-height: 1.5; color: #000; margin: 20mm 20mm 20mm 25mm; }
     .header-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
@@ -126,7 +177,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
         <div class="bold upper" style="font-size: 12pt;">${companyName}</div>
         <div class="bold upper" style="font-size: 12pt;">${companyBranch}</div>
         <div>──────────</div>
-        <div style="margin-top: 6px;">Số: <strong>${decision.decisionNumber}</strong></div>
+        ${decision.decisionNumber ? `<div style="margin-top: 6px;">Số: <strong>${decision.decisionNumber}</strong></div>` : ''}
       </td>
       <td style="width: 55%;">
         <div class="bold upper" style="font-size: 12pt;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
@@ -136,32 +187,26 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
       </td>
     </tr>
   </table>
-
   <div class="title upper">QUYẾT ĐỊNH</div>
   <div class="sub-title">${titleText}</div>
-
   <div class="article">
     - Căn cứ vào Điều lệ tổ chức và hoạt động của ${companyName};<br/>
-    - Căn cứ vào nhu cầu công tác và năng lực cán bộ của đơn vị;
+    - Căn cứ vào nhu cầu công tác và đề xuất của bộ phận nhân sự;
   </div>
-
   <div style="text-align: center; font-weight: bold; margin: 14px 0;">QUYẾT ĐỊNH:</div>
-
+  <div class="article"><strong>Điều 1.</strong> ${article1}</div>
+  ${decision.reason ? `<div class="article"><strong>Lý do:</strong> ${decision.reason}</div>` : ''}
   <div class="article">
-    <strong>Điều 1.</strong> ${article1}
-  </div>
-  <div class="article">
-    <strong>Điều 2.</strong> Quyết định này có hiệu lực kể từ ngày <strong>${formatVnDate(decision.effectiveDate)}</strong>${decision.endDate ? ` đến ngày <strong>${formatVnDate(decision.endDate)}</strong>` : ''}.
+    <strong>Điều 2.</strong> Quyết định này có hiệu lực kể từ ngày <strong>${formatVnDate(decision.effectiveDate)}</strong>${decision.endDate ? ` đến ngày <strong>${formatVnDate(decision.endDate)}</strong>` : ''}${decision.dispatchEndDate ? ` đến hết ngày <strong>${formatVnDate(decision.dispatchEndDate)}</strong>` : ''}.
   </div>
   <div class="article">
     <strong>Điều 3.</strong> Phòng Hành chính - Nhân sự, các bộ phận liên quan và Ông/Bà <strong>${decision.fullName}</strong> chịu trách nhiệm thi hành Quyết định này.
   </div>
-
   <div class="sign-block">
-    <div class="bold upper">${decision.signerName || 'NGƯỜI KÝ QUYẾT ĐỊNH'}</div>
+    <div class="bold upper">${decision.approverName || decision.signerName || 'NGƯỜI PHÊ DUYỆT'}</div>
     <div style="font-style: italic; font-size: 11pt;">(Ký, ghi rõ họ tên và đóng dấu)</div>
     <div style="height: 70px;"></div>
-    <div class="bold">${decision.signerName || ''}</div>
+    <div class="bold">${decision.approverName || decision.signerName || ''}</div>
   </div>
   <script>window.onload = function() { window.print(); }</script>
 </body>
@@ -175,92 +220,76 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
   const handleExportDocx = async () => {
     try {
       setExporting(true);
-      const signParts = (decision.signDate || '').split('-');
-      const day = signParts[2] || '...';
-      const month = signParts[1] || '...';
-      const year = signParts[0] || '....';
-
       const doc = new Document({
         sections: [
           {
             children: [
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                children: [
-                  new TextRun({ text: companyName, bold: true, size: 24 }),
-                  new TextRun({ text: ` - ${companyBranch}`, bold: true, size: 24 }),
-                ],
+                children: [new TextRun({ text: `${companyName} - ${companyBranch}`, bold: true, size: 24 })],
               }),
               new Paragraph({
                 alignment: AlignmentType.CENTER,
-                spacing: { after: 200 },
+                spacing: { before: 160, after: 120 },
                 children: [
                   new TextRun({
-                    text: `Số: ${decision.decisionNumber} | Ngày ký: ${day}/${month}/${year}`,
-                    italics: true,
-                    size: 22,
-                  }),
-                ],
-              }),
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                spacing: { before: 200, after: 100 },
-                children: [
-                  new TextRun({
-                    text: isAppointment ? 'QUYẾT ĐỊNH BỔ NHIỆM' : 'QUYẾT ĐỊNH MIỄN NHIỆM',
+                    text: `QUYẾT ĐỊNH ${TYPE_LABEL[decision.decisionType].toUpperCase()}`,
                     bold: true,
-                    size: 32,
+                    size: 28,
                   }),
                 ],
               }),
               new Paragraph({
-                spacing: { before: 200, after: 120 },
+                spacing: { after: 120 },
                 children: [
-                  new TextRun({ text: 'Điều 1. ', bold: true, size: 24 }),
                   new TextRun({
-                    text: isAppointment
-                      ? `Bổ nhiệm Ông/Bà ${decision.fullName} (MSNV: ${decision.msnv}) giữ chức vụ ${decision.positionTitle} tại đơn vị ${decision.departmentName}.`
-                      : `Miễn nhiệm chức vụ ${decision.positionTitle} tại đơn vị ${decision.departmentName} đối với Ông/Bà ${decision.fullName} (MSNV: ${decision.msnv}).`,
+                    text: `Nhân viên: ${decision.fullName} (MSNV: ${decision.msnv}) | Số QĐ: ${decision.decisionNumber || 'Không có'}`,
                     size: 24,
                   }),
                 ],
               }),
-              ...(!isAppointment && decision.reason
+              new Paragraph({
+                spacing: { after: 120 },
+                children: [
+                  new TextRun({
+                    text: `Trước thay đổi: ${decision.previousBranch ? `${decision.previousBranch} - ` : ''}${decision.previousDepartment || '—'} (${decision.previousPosition || '—'})`,
+                    size: 24,
+                  }),
+                ],
+              }),
+              new Paragraph({
+                spacing: { after: 120 },
+                children: [
+                  new TextRun({
+                    text: `Sau thay đổi: ${decision.newBranch ? `${decision.newBranch} - ` : ''}${decision.departmentName || '—'} (${decision.positionTitle || '—'})`,
+                    bold: true,
+                    size: 24,
+                  }),
+                ],
+              }),
+              new Paragraph({
+                spacing: { after: 120 },
+                children: [
+                  new TextRun({
+                    text: `Ngày hiệu lực: ${formatVnDate(decision.effectiveDate)}${decision.dispatchEndDate ? ` - Kết thúc điều động: ${formatVnDate(decision.dispatchEndDate)}` : ''}`,
+                    size: 24,
+                  }),
+                ],
+              }),
+              ...(decision.reason
                 ? [
                     new Paragraph({
                       spacing: { after: 120 },
-                      children: [
-                        new TextRun({ text: 'Lý do miễn nhiệm: ', bold: true, size: 24 }),
-                        new TextRun({ text: decision.reason, size: 24 }),
-                      ],
+                      children: [new TextRun({ text: `Lý do: ${decision.reason}`, size: 24 })],
                     }),
                   ]
                 : []),
               new Paragraph({
-                spacing: { after: 120 },
-                children: [
-                  new TextRun({ text: 'Điều 2. ', bold: true, size: 24 }),
-                  new TextRun({
-                    text: `Quyết định có hiệu lực từ ngày ${formatVnDate(decision.effectiveDate)}${decision.endDate ? ` đến ngày ${formatVnDate(decision.endDate)}` : ''}.`,
-                    size: 24,
-                  }),
-                ],
-              }),
-              new Paragraph({
-                spacing: { after: 240 },
-                children: [
-                  new TextRun({ text: 'Điều 3. ', bold: true, size: 24 }),
-                  new TextRun({
-                    text: `Phòng Hành chính - Nhân sự, các bộ phận liên quan và Ông/Bà ${decision.fullName} chịu trách nhiệm thi hành Quyết định này.`,
-                    size: 24,
-                  }),
-                ],
-              }),
-              new Paragraph({
                 alignment: AlignmentType.RIGHT,
+                spacing: { before: 240 },
                 children: [
                   new TextRun({
-                    text: `Người ký: ${decision.signerName || 'Ban Giám đốc'}`,
+                    text: `Người phê duyệt: ${decision.approverName || decision.signerName || 'Ban Giám đốc'}`,
                     bold: true,
                     size: 24,
                   }),
@@ -275,7 +304,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `QuyetDinh_${decision.decisionNumber.replace(/[^\w.-]/g, '_')}.docx`;
+      a.download = `BienDong_${decision.msnv}_${(decision.decisionNumber || decision.id).replace(/[^\w.-]/g, '_')}.docx`;
       a.click();
       URL.revokeObjectURL(url);
     } finally {
@@ -289,18 +318,17 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
           <div className="flex items-center gap-3">
-            <div
-              className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                isAppointment ? 'bg-blue-100 text-blue-700' : 'bg-rose-100 text-rose-700'
-              }`}
-            >
-              <Briefcase className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-blue-100 text-blue-700">
+              {decision.decisionType === 'thuyen_chuyen' && <ArrowRightLeft className="w-5 h-5" />}
+              {decision.decisionType === 'bo_nhiem' && <Briefcase className="w-5 h-5" />}
+              {decision.decisionType === 'mien_nhiem' && <UserMinus className="w-5 h-5" />}
+              {decision.decisionType === 'dieu_dong' && <Send className="w-5 h-5" />}
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">
-                Chi tiết quyết định {isAppointment ? 'bổ nhiệm' : 'miễn nhiệm'}
-              </h3>
-              <p className="text-xs text-slate-500">Số quyết định: {decision.decisionNumber}</p>
+              <h3 className="text-base font-bold text-slate-900">{TYPE_LABEL[decision.decisionType]}</h3>
+              <p className="text-xs text-slate-500">
+                Số quyết định: {decision.decisionNumber || 'Chưa cấp số'}
+              </p>
             </div>
           </div>
           <button
@@ -322,33 +350,58 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                 MSNV: {decision.msnv}
               </span>
             </div>
-            {getStatusBadge(decision.status)}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="text-slate-500 mb-1">
-                {isAppointment ? 'Chức vụ được bổ nhiệm' : 'Chức vụ bị miễn nhiệm'}
-              </div>
-              <div className="font-bold text-slate-900 text-sm">{decision.positionTitle}</div>
-            </div>
-
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="text-slate-500 mb-1 flex items-center gap-1">
-                <Building2 className="w-3.5 h-3.5" /> Đơn vị / Phòng ban
-              </div>
-              <div className="font-bold text-slate-900 text-sm">{decision.departmentName}</div>
-              {decision.divisionName && (
-                <div className="text-[11px] text-slate-500 mt-0.5">Khối: {decision.divisionName}</div>
+            <div className="flex items-center gap-2">
+              {getMovementStatusBadge(decision.status)}
+              {decision.isDispatchExpired && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-orange-100 text-orange-800">
+                  <AlertTriangle className="w-3 h-3" /> Hết hạn điều động
+                </span>
               )}
             </div>
+          </div>
 
+          {/* Trước & Sau thay đổi */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div className="font-bold text-slate-500 uppercase text-[10px]">Trước khi thay đổi</div>
+              <div>
+                Chi nhánh: <strong className="text-slate-800">{decision.previousBranch || '—'}</strong>
+              </div>
+              <div>
+                Phòng ban: <strong className="text-slate-800">{decision.previousDepartment || '—'}</strong>
+              </div>
+              <div>
+                Chức vụ / Vị trí: <strong className="text-slate-800">{decision.previousPosition || '—'}</strong>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-blue-50/60 border border-blue-200 space-y-1.5">
+              <div className="font-bold text-blue-700 uppercase text-[10px]">Sau khi thay đổi</div>
+              <div>
+                Chi nhánh: <strong className="text-slate-900">{decision.newBranch || decision.previousBranch || '—'}</strong>
+              </div>
+              <div>
+                Phòng ban: <strong className="text-slate-900">{decision.departmentName || '—'}</strong>
+              </div>
+              <div>
+                Chức vụ / Vị trí:{' '}
+                <strong className="text-blue-700">
+                  {decision.decisionType === 'mien_nhiem'
+                    ? `${decision.positionTitle} (Miễn nhiệm)`
+                    : decision.positionTitle || '—'}
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          {/* Thời gian & Phê duyệt */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
               <div className="text-slate-500 mb-1 flex items-center gap-1">
-                <Calendar className="w-3.5 h-3.5" /> Ngày ký / Ngày hiệu lực
+                <Calendar className="w-3.5 h-3.5" /> Ngày quyết định & Hiệu lực
               </div>
               <div className="font-semibold text-slate-800">
-                Ký: {formatVnDate(decision.signDate)} • Hiệu lực:{' '}
+                Ngày QĐ: {formatVnDate(decision.signDate)} • Hiệu lực:{' '}
                 <span className="text-blue-700 font-bold">{formatVnDate(decision.effectiveDate)}</span>
               </div>
               {decision.endDate && (
@@ -356,18 +409,28 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                   Kết thúc nhiệm kỳ: {formatVnDate(decision.endDate)}
                 </div>
               )}
+              {decision.dispatchEndDate && (
+                <div className="text-[11px] text-amber-700 font-semibold mt-0.5">
+                  Kết thúc điều động: {formatVnDate(decision.dispatchEndDate)}
+                  {decision.durationText ? ` (${decision.durationText})` : ''}
+                </div>
+              )}
             </div>
 
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-              <div className="text-slate-500 mb-1">Người ký quyết định</div>
-              <div className="font-bold text-slate-900">{decision.signerName || 'Chưa cập nhật'}</div>
+              <div className="text-slate-500 mb-1 flex items-center gap-1">
+                <Building2 className="w-3.5 h-3.5" /> Người phê duyệt
+              </div>
+              <div className="font-bold text-slate-900">
+                {decision.approverName || decision.signerName || 'Chưa cập nhật'}
+              </div>
             </div>
           </div>
 
-          {!isAppointment && decision.reason && (
-            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs">
-              <div className="font-bold text-rose-800 mb-1">Lý do miễn nhiệm</div>
-              <div className="text-rose-900">{decision.reason}</div>
+          {decision.reason && (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <div className="font-bold text-slate-700 mb-1">Lý do</div>
+              <div className="text-slate-800">{decision.reason}</div>
             </div>
           )}
 
@@ -382,7 +445,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2">
               <FileText className="w-4 h-4 text-blue-600" />
-              <span className="font-semibold text-slate-700">File đính kèm:</span>
+              <span className="font-semibold text-slate-700">File quyết định:</span>
               <span className="text-slate-800">{decision.attachmentName || 'Không có file đính kèm'}</span>
             </div>
             {decision.attachmentPath && (
@@ -404,36 +467,91 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
               </div>
             )}
           </div>
+
+          {/* Nhật ký thao tác */}
+          {logs.length > 0 && (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2">
+              <div className="font-bold text-slate-700 flex items-center gap-1.5">
+                <History className="w-3.5 h-3.5 text-slate-500" />
+                <span>Nhật ký thao tác ({logs.length})</span>
+              </div>
+              <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                {logs.map((l) => (
+                  <div key={l.id} className="flex items-center justify-between gap-2 text-[11px] text-slate-600">
+                    <span>
+                      <strong className="text-slate-800">{l.action}</strong>: {l.note}
+                    </span>
+                    <span className="text-slate-400 shrink-0">
+                      {new Date(l.created_at).toLocaleString('vi-VN')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Footer */}
         <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={handlePrintDecision}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
             >
               <Printer className="w-4 h-4 text-blue-600" />
-              <span>In quyết định</span>
+              <span>In QĐ</span>
             </button>
             <button
               type="button"
               disabled={exporting}
               onClick={handleExportDocx}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
             >
               <Download className="w-4 h-4" />
-              <span>{exporting ? 'Đang xuất...' : 'Xuất Word (.docx)'}</span>
+              <span>{exporting ? 'Đang xuất...' : 'Xuất Word'}</span>
             </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold cursor-pointer"
-          >
-            Đóng
-          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {canAct && decision.status === 'draft' && (
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => handleWorkflowAction('submit')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" /> Gửi duyệt
+              </button>
+            )}
+            {canAct && (decision.status === 'draft' || decision.status === 'pending_approval') && (
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => handleWorkflowAction('approve')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" /> Phê duyệt
+              </button>
+            )}
+            {canAct && ['draft', 'pending_approval', 'approved'].includes(decision.status) && (
+              <button
+                type="button"
+                disabled={actionLoading}
+                onClick={() => handleWorkflowAction('cancel')}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <XCircle className="w-3.5 h-3.5" /> Hủy QĐ
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
         </div>
       </div>
     </div>

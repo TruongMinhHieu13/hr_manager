@@ -384,10 +384,12 @@ export async function initTables() {
         default_margin_mm NUMERIC DEFAULT 0,
         card_width_mm NUMERIC DEFAULT 85.6,
         card_height_mm NUMERIC DEFAULT 54.0,
+        custom_script TEXT DEFAULT '',
         owner_id VARCHAR(100) DEFAULT 'workspace_vietsun_dong_nai_v1',
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
+      ALTER TABLE app_settings ADD COLUMN IF NOT EXISTS custom_script TEXT DEFAULT '';
     `);
 
     // 7. document_templates (Mẫu văn bản Word / Hợp đồng / Quyết định)
@@ -847,15 +849,15 @@ export async function initTables() {
       END $$;
     `);
 
-    // 12. Bảng Quyết định Bổ nhiệm & Miễn nhiệm (appointment_decisions)
+    // 12. Bảng Quản lý Biến động Nhân sự (nâng cấp từ appointment_decisions, giữ nguyên dữ liệu cũ)
     await client.query(`
       CREATE TABLE IF NOT EXISTS appointment_decisions (
         id VARCHAR(100) PRIMARY KEY,
-        decision_type VARCHAR(30) NOT NULL CHECK (decision_type IN ('bo_nhiem', 'mien_nhiem')),
+        decision_type VARCHAR(30) NOT NULL,
         employee_id VARCHAR(100) NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
         msnv VARCHAR(50) NOT NULL DEFAULT '',
         full_name VARCHAR(150) NOT NULL DEFAULT '',
-        position_title VARCHAR(150) NOT NULL,
+        position_title VARCHAR(150) NOT NULL DEFAULT '',
         division_id VARCHAR(100) DEFAULT '',
         division_name VARCHAR(150) DEFAULT '',
         department_id VARCHAR(100) DEFAULT '',
@@ -864,18 +866,30 @@ export async function initTables() {
         sub_department_name VARCHAR(150) DEFAULT '',
         previous_position VARCHAR(150) DEFAULT '',
         previous_department VARCHAR(150) DEFAULT '',
-        decision_number VARCHAR(100) NOT NULL,
+        previous_branch VARCHAR(200) DEFAULT '',
+        new_branch VARCHAR(200) DEFAULT '',
+        previous_sub_department VARCHAR(150) DEFAULT '',
+        new_sub_department VARCHAR(150) DEFAULT '',
+        decision_number VARCHAR(100) DEFAULT '',
         sign_date DATE NOT NULL,
         effective_date DATE NOT NULL,
         end_date DATE DEFAULT NULL,
+        dispatch_end_date DATE DEFAULT NULL,
+        duration_text VARCHAR(150) DEFAULT '',
         signer_name VARCHAR(150) NOT NULL DEFAULT '',
+        approver_name VARCHAR(150) DEFAULT '',
+        approved_by VARCHAR(100) DEFAULT '',
+        approved_at TIMESTAMPTZ DEFAULT NULL,
+        cancelled_by VARCHAR(100) DEFAULT '',
+        cancelled_at TIMESTAMPTZ DEFAULT NULL,
+        cancel_reason TEXT DEFAULT '',
         reason TEXT DEFAULT '',
         notes TEXT DEFAULT '',
         attachment_name VARCHAR(255) DEFAULT '',
         attachment_path VARCHAR(500) DEFAULT '',
         attachment_mime VARCHAR(150) DEFAULT '',
         attachment_size INT DEFAULT 0,
-        status VARCHAR(40) NOT NULL DEFAULT 'effective',
+        status VARCHAR(40) NOT NULL DEFAULT 'draft',
         applied_to_employee BOOLEAN DEFAULT false,
         created_by VARCHAR(100) DEFAULT '',
         updated_by VARCHAR(100) DEFAULT '',
@@ -883,22 +897,65 @@ export async function initTables() {
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
+    `);
+
+    // Di trú an toàn từ schema Bổ nhiệm/Miễn nhiệm cũ sang Quản lý biến động nhân sự
+    await client.query(`
+      ALTER TABLE appointment_decisions DROP CONSTRAINT IF EXISTS appointment_decisions_decision_type_check;
+      ALTER TABLE appointment_decisions
+        ADD CONSTRAINT appointment_decisions_decision_type_check
+        CHECK (decision_type IN ('thuyen_chuyen', 'bo_nhiem', 'mien_nhiem', 'dieu_dong'));
+      ALTER TABLE appointment_decisions ALTER COLUMN decision_number DROP NOT NULL;
+      ALTER TABLE appointment_decisions ALTER COLUMN decision_number SET DEFAULT '';
+      ALTER TABLE appointment_decisions ALTER COLUMN position_title SET DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS previous_branch VARCHAR(200) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS new_branch VARCHAR(200) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS previous_sub_department VARCHAR(150) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS new_sub_department VARCHAR(150) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS duration_text VARCHAR(150) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS dispatch_end_date DATE DEFAULT NULL;
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS approver_name VARCHAR(150) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS approved_by VARCHAR(100) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ DEFAULT NULL;
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS cancelled_by VARCHAR(100) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMPTZ DEFAULT NULL;
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS cancel_reason TEXT DEFAULT '';
+
+      DROP INDEX IF EXISTS uq_appointment_decision_number;
       CREATE UNIQUE INDEX IF NOT EXISTS uq_appointment_decision_number
-        ON appointment_decisions (LOWER(TRIM(decision_number)));
+        ON appointment_decisions (LOWER(TRIM(decision_number)))
+        WHERE TRIM(COALESCE(decision_number, '')) <> '';
+
       CREATE INDEX IF NOT EXISTS idx_appointment_employee ON appointment_decisions(employee_id);
       CREATE INDEX IF NOT EXISTS idx_appointment_type ON appointment_decisions(decision_type);
       CREATE INDEX IF NOT EXISTS idx_appointment_effective ON appointment_decisions(effective_date);
       CREATE INDEX IF NOT EXISTS idx_appointment_status ON appointment_decisions(status);
+
+      -- Ánh xạ trạng thái cũ sang 5 trạng thái mới nếu có
+      UPDATE appointment_decisions
+      SET status = 'executed'
+      WHERE status IN ('effective', 'replaced', 'dismissed', 'expired');
+      UPDATE appointment_decisions
+      SET status = 'approved'
+      WHERE status = 'pending_effective';
+      UPDATE appointment_decisions
+      SET approver_name = signer_name
+      WHERE COALESCE(approver_name, '') = '' AND COALESCE(signer_name, '') <> '';
     `);
 
-    // 13. Bảng Lịch sử chức vụ nhân sự (employee_position_histories)
+    // 13. Bảng Lịch sử biến động & chức vụ nhân sự (employee_position_histories)
     await client.query(`
       CREATE TABLE IF NOT EXISTS employee_position_histories (
         id VARCHAR(100) PRIMARY KEY,
         employee_id VARCHAR(100) NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
         msnv VARCHAR(50) NOT NULL DEFAULT '',
         full_name VARCHAR(150) NOT NULL DEFAULT '',
-        position_title VARCHAR(150) NOT NULL,
+        movement_type VARCHAR(30) DEFAULT 'bo_nhiem',
+        position_title VARCHAR(150) NOT NULL DEFAULT '',
+        previous_position VARCHAR(150) DEFAULT '',
+        previous_department VARCHAR(150) DEFAULT '',
+        previous_branch VARCHAR(200) DEFAULT '',
+        new_branch VARCHAR(200) DEFAULT '',
         division_name VARCHAR(150) DEFAULT '',
         department_name VARCHAR(150) NOT NULL DEFAULT '',
         sub_department_name VARCHAR(150) DEFAULT '',
@@ -906,9 +963,15 @@ export async function initTables() {
         dismissal_decision_id VARCHAR(100) REFERENCES appointment_decisions(id) ON DELETE SET NULL,
         appointment_number VARCHAR(100) DEFAULT '',
         dismissal_number VARCHAR(100) DEFAULT '',
+        decision_number VARCHAR(100) DEFAULT '',
+        approver_name VARCHAR(150) DEFAULT '',
+        reason TEXT DEFAULT '',
+        decision_status VARCHAR(40) DEFAULT 'executed',
         start_date DATE NOT NULL,
         end_date DATE DEFAULT NULL,
         term_end_date DATE DEFAULT NULL,
+        dispatch_end_date DATE DEFAULT NULL,
+        duration_text VARCHAR(150) DEFAULT '',
         is_current BOOLEAN DEFAULT false,
         status VARCHAR(40) NOT NULL DEFAULT 'active',
         note TEXT DEFAULT '',
@@ -916,10 +979,200 @@ export async function initTables() {
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS movement_type VARCHAR(30) DEFAULT 'bo_nhiem';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS previous_position VARCHAR(150) DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS previous_department VARCHAR(150) DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS previous_branch VARCHAR(200) DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS new_branch VARCHAR(200) DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS decision_number VARCHAR(100) DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS approver_name VARCHAR(150) DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS reason TEXT DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS decision_status VARCHAR(40) DEFAULT 'executed';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS dispatch_end_date DATE DEFAULT NULL;
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS duration_text VARCHAR(150) DEFAULT '';
+
       CREATE INDEX IF NOT EXISTS idx_pos_hist_emp ON employee_position_histories(employee_id);
       CREATE INDEX IF NOT EXISTS idx_pos_hist_current ON employee_position_histories(employee_id, is_current);
       CREATE INDEX IF NOT EXISTS idx_pos_hist_status ON employee_position_histories(status);
     `);
+
+    // 13.1. Bảng Nhật ký thao tác biến động nhân sự (personnel_movement_logs)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS personnel_movement_logs (
+        id VARCHAR(100) PRIMARY KEY,
+        movement_id VARCHAR(100) NOT NULL,
+        employee_id VARCHAR(100) NOT NULL,
+        action VARCHAR(50) NOT NULL,
+        actor_role VARCHAR(50) NOT NULL DEFAULT 'admin',
+        note TEXT DEFAULT '',
+        old_status VARCHAR(40) DEFAULT '',
+        new_status VARCHAR(40) DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_movement_logs_movement ON personnel_movement_logs(movement_id);
+      CREATE INDEX IF NOT EXISTS idx_movement_logs_employee ON personnel_movement_logs(employee_id);
+    `);
+
+    // 14. Chức năng Hội nhập nhân sự (Onboarding Waitlist) - Tách biệt hoàn toàn với bảng employees
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS onboarding_document_types (
+        id VARCHAR(100) PRIMARY KEY,
+        code VARCHAR(50) NOT NULL UNIQUE,
+        name VARCHAR(200) NOT NULL,
+        is_required BOOLEAN DEFAULT true,
+        order_index INT DEFAULT 0,
+        is_active BOOLEAN DEFAULT true,
+        owner_id VARCHAR(100) DEFAULT 'workspace_vietsun_dong_nai_v1',
+        created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS onboarding_candidates (
+        id VARCHAR(100) PRIMARY KEY,
+        full_name VARCHAR(150) NOT NULL,
+        cccd VARCHAR(50) NOT NULL,
+        ngay_cap_cccd VARCHAR(50) DEFAULT '',
+        noi_cap_cccd VARCHAR(150) DEFAULT '',
+        ngay_sinh VARCHAR(50) DEFAULT '',
+        gioi_tinh VARCHAR(20) DEFAULT '',
+        so_dien_thoai VARCHAR(50) DEFAULT '',
+        email VARCHAR(150) DEFAULT '',
+        dia_chi_thuong_tru TEXT DEFAULT '',
+        dia_chi_hien_tai TEXT DEFAULT '',
+        trinh_do_hoc_van VARCHAR(150) DEFAULT '',
+        trinh_do_chuyen_mon VARCHAR(150) DEFAULT '',
+        kinh_nghiem_lam_viec TEXT DEFAULT '',
+        noi_sinh VARCHAR(150) DEFAULT '',
+        nguyen_quan VARCHAR(150) DEFAULT '',
+        dan_toc VARCHAR(50) DEFAULT 'Kinh',
+        ton_giao VARCHAR(50) DEFAULT 'Không',
+        tinh_trang_hon_nhan VARCHAR(50) DEFAULT '',
+        so_cmnd_cu VARCHAR(50) DEFAULT '',
+        photo_url TEXT DEFAULT '',
+        vi_tri_mong_muon VARCHAR(200) DEFAULT '',
+        ghi_chu_hr TEXT DEFAULT '',
+        status VARCHAR(60) NOT NULL DEFAULT 'Mới tiếp nhận',
+        received_date DATE NOT NULL DEFAULT CURRENT_DATE,
+        next_contact_date DATE DEFAULT NULL,
+        last_called_at TIMESTAMPTZ DEFAULT NULL,
+        last_call_result VARCHAR(150) DEFAULT '',
+        last_call_note TEXT DEFAULT '',
+        call_count INT DEFAULT 0,
+        doc_status VARCHAR(50) DEFAULT 'Chưa đủ hồ sơ',
+        doc_updated_at TIMESTAMPTZ DEFAULT NULL,
+        doc_updated_by VARCHAR(100) DEFAULT '',
+        converted_employee_id VARCHAR(100) DEFAULT NULL,
+        converted_msnv VARCHAR(50) DEFAULT '',
+        converted_at TIMESTAMPTZ DEFAULT NULL,
+        converted_by VARCHAR(100) DEFAULT '',
+        extra_data JSONB DEFAULT '{}'::jsonb,
+        created_by VARCHAR(100) DEFAULT '',
+        updated_by VARCHAR(100) DEFAULT '',
+        owner_id VARCHAR(100) DEFAULT 'workspace_vietsun_dong_nai_v1',
+        created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_onboarding_cccd
+        ON onboarding_candidates (LOWER(TRIM(cccd)))
+        WHERE cccd IS NOT NULL AND TRIM(cccd) <> '';
+      CREATE INDEX IF NOT EXISTS idx_onboarding_status ON onboarding_candidates(status);
+      CREATE INDEX IF NOT EXISTS idx_onboarding_next_contact ON onboarding_candidates(next_contact_date);
+      CREATE INDEX IF NOT EXISTS idx_onboarding_received_date ON onboarding_candidates(received_date);
+
+      CREATE TABLE IF NOT EXISTS onboarding_candidate_documents (
+        id VARCHAR(100) PRIMARY KEY,
+        candidate_id VARCHAR(100) NOT NULL REFERENCES onboarding_candidates(id) ON DELETE CASCADE,
+        doc_type_id VARCHAR(100) NOT NULL,
+        doc_name VARCHAR(200) NOT NULL,
+        is_required BOOLEAN DEFAULT true,
+        is_submitted BOOLEAN DEFAULT false,
+        submitted_at TIMESTAMPTZ DEFAULT NULL,
+        file_name VARCHAR(255) DEFAULT '',
+        file_path VARCHAR(500) DEFAULT '',
+        file_mime VARCHAR(120) DEFAULT '',
+        file_size INT DEFAULT 0,
+        note TEXT DEFAULT '',
+        updated_by VARCHAR(100) DEFAULT '',
+        updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(candidate_id, doc_type_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_onboarding_docs_cand ON onboarding_candidate_documents(candidate_id);
+
+      CREATE TABLE IF NOT EXISTS onboarding_call_logs (
+        id VARCHAR(100) PRIMARY KEY,
+        candidate_id VARCHAR(100) NOT NULL REFERENCES onboarding_candidates(id) ON DELETE CASCADE,
+        called_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        caller_name VARCHAR(150) NOT NULL,
+        call_result VARCHAR(150) NOT NULL,
+        note TEXT DEFAULT '',
+        next_contact_date DATE DEFAULT NULL,
+        created_by VARCHAR(100) DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_onboarding_calls_cand ON onboarding_call_logs(candidate_id, called_at DESC);
+
+      CREATE TABLE IF NOT EXISTS onboarding_status_logs (
+        id VARCHAR(100) PRIMARY KEY,
+        candidate_id VARCHAR(100) NOT NULL REFERENCES onboarding_candidates(id) ON DELETE CASCADE,
+        old_status VARCHAR(60) DEFAULT '',
+        new_status VARCHAR(60) NOT NULL,
+        changed_by VARCHAR(100) NOT NULL,
+        changed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        reason TEXT DEFAULT '',
+        action_type VARCHAR(50) DEFAULT 'status_change'
+      );
+      CREATE INDEX IF NOT EXISTS idx_onboarding_status_logs_cand ON onboarding_status_logs(candidate_id, changed_at DESC);
+
+      -- 15. Kế hoạch đào tạo (training_plans) liên kết trực tiếp với Hội nhập nhân sự
+      CREATE TABLE IF NOT EXISTS training_plans (
+        id VARCHAR(100) PRIMARY KEY,
+        code VARCHAR(50) NOT NULL UNIQUE,
+        name VARCHAR(255) NOT NULL,
+        division_id VARCHAR(100) DEFAULT '',
+        division_name VARCHAR(150) DEFAULT '',
+        department_id VARCHAR(100) DEFAULT '',
+        department_name VARCHAR(150) DEFAULT '',
+        sub_department_id VARCHAR(100) DEFAULT '',
+        sub_department_name VARCHAR(150) DEFAULT '',
+        title_name VARCHAR(150) DEFAULT '',
+        position_name VARCHAR(200) DEFAULT '',
+        target_quantity INT NOT NULL DEFAULT 0,
+        start_date DATE DEFAULT NULL,
+        end_date DATE DEFAULT NULL,
+        status VARCHAR(50) NOT NULL DEFAULT 'Đang triển khai',
+        note TEXT DEFAULT '',
+        created_by VARCHAR(100) DEFAULT '',
+        updated_by VARCHAR(100) DEFAULT '',
+        owner_id VARCHAR(100) DEFAULT 'workspace_vietsun_dong_nai_v1',
+        created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+      );
+      ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS division_id VARCHAR(100) DEFAULT '';
+      ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS division_name VARCHAR(150) DEFAULT '';
+      ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS sub_department_id VARCHAR(100) DEFAULT '';
+      ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS sub_department_name VARCHAR(150) DEFAULT '';
+      ALTER TABLE training_plans ADD COLUMN IF NOT EXISTS title_name VARCHAR(150) DEFAULT '';
+      CREATE INDEX IF NOT EXISTS idx_training_plans_status ON training_plans(status);
+
+      ALTER TABLE onboarding_candidates
+        ADD COLUMN IF NOT EXISTS training_plan_id VARCHAR(100) REFERENCES training_plans(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_onboarding_training_plan ON onboarding_candidates(training_plan_id);
+    `);
+
+    const docTypeCheck = await client.query('SELECT COUNT(*) FROM onboarding_document_types');
+    if (parseInt(docTypeCheck.rows[0].count, 10) === 0) {
+      await client.query(`
+        INSERT INTO onboarding_document_types (id, code, name, is_required, order_index, is_active, owner_id) VALUES
+          ('doc_syll', 'SYLL', 'Sơ yếu lý lịch có xác nhận địa phương', true, 1, true, 'workspace_vietsun_dong_nai_v1'),
+          ('doc_don', 'DON_XIN_VIEC', 'Đơn xin việc', true, 2, true, 'workspace_vietsun_dong_nai_v1'),
+          ('doc_cccd', 'CCCD_CONG_CHUNG', 'Bản sao CCCD công chứng', true, 3, true, 'workspace_vietsun_dong_nai_v1'),
+          ('doc_gksk', 'GIAY_KHAM_SUC_KHOE', 'Giấy khám sức khỏe', true, 4, true, 'workspace_vietsun_dong_nai_v1'),
+          ('doc_anh', 'ANH_3X4', 'Ảnh thẻ 3x4 (4 tấm)', true, 5, true, 'workspace_vietsun_dong_nai_v1'),
+          ('doc_bangcap', 'BANG_CAP', 'Bằng cấp / Chứng chỉ chuyên môn', false, 6, true, 'workspace_vietsun_dong_nai_v1'),
+          ('doc_cutru', 'XAC_NHAN_CU_TRU', 'Xác nhận thông tin cư trú (CT07)', false, 7, true, 'workspace_vietsun_dong_nai_v1'),
+          ('doc_bhxh', 'SO_BHXH', 'Sổ BHXH / Mã số BHXH (nếu có)', false, 8, true, 'workspace_vietsun_dong_nai_v1')
+        ON CONFLICT (code) DO NOTHING;
+      `);
+    }
 
     await client.query('COMMIT');
     console.log('[PostgreSQL] Khởi tạo các bảng cơ sở dữ liệu thành công.');

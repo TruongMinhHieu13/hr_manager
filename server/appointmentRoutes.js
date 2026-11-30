@@ -22,6 +22,8 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024; // 15MB
 
+const VALID_MOVEMENT_TYPES = new Set(['thuyen_chuyen', 'bo_nhiem', 'mien_nhiem', 'dieu_dong']);
+
 // =============================================================================
 // PHÂN QUYỀN (Tương thích cơ chế x-user-role hiện tại của hệ thống)
 // =============================================================================
@@ -37,7 +39,18 @@ function requireCreateEditPermission(req, res, next) {
   if (role !== 'admin' && role !== 'hr') {
     return res.status(403).json({
       success: false,
-      error: 'Bạn không có quyền thêm hoặc chỉnh sửa quyết định bổ nhiệm/miễn nhiệm.',
+      error: 'Bạn không có quyền thêm hoặc chỉnh sửa biến động nhân sự.',
+    });
+  }
+  next();
+}
+
+function requireApprovePermission(req, res, next) {
+  const role = getUserRole(req);
+  if (role !== 'admin' && role !== 'hr') {
+    return res.status(403).json({
+      success: false,
+      error: 'Bạn không có quyền phê duyệt hoặc hủy quyết định biến động nhân sự.',
     });
   }
   next();
@@ -48,14 +61,14 @@ function requireDeletePermission(req, res, next) {
   if (role !== 'admin') {
     return res.status(403).json({
       success: false,
-      error: 'Chỉ Quản trị viên mới có quyền xóa quyết định bổ nhiệm/miễn nhiệm.',
+      error: 'Chỉ Quản trị viên mới có quyền xóa quyết định biến động nhân sự.',
     });
   }
   next();
 }
 
 // =============================================================================
-// TIỆN ÍCH NGÀY THÁNG & LƯU FILE AN TOÀN
+// TIỆN ÍCH NGÀY THÁNG, LOG & LƯU FILE AN TOÀN
 // =============================================================================
 function normalizeIsoDate(input) {
   if (!input) return null;
@@ -138,19 +151,57 @@ function removeAttachmentFile(relativePath) {
       fs.unlinkSync(fullPath);
     }
   } catch (err) {
-    console.warn('[Appointments] Không thể xóa file đính kèm cũ:', err.message);
+    console.warn('[Movements] Không thể xóa file đính kèm cũ:', err.message);
   }
 }
 
+async function writeMovementLog(client, { movementId, employeeId, action, actorRole, note = '', oldStatus = '', newStatus = '' }) {
+  await client.query(
+    `INSERT INTO personnel_movement_logs (id, movement_id, employee_id, action, actor_role, note, old_status, new_status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      `mlog_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+      movementId,
+      employeeId,
+      action,
+      actorRole || 'admin',
+      note,
+      oldStatus,
+      newStatus,
+    ]
+  );
+}
+
 // =============================================================================
-// ĐỒNG BỘ QUYẾT ĐỊNH ĐẾN NGÀY HIỆU LỰC (CHẠY TRONG TRANSACTION)
+// ĐỒNG BỘ BIẾN ĐỘNG ĐÃ PHÊ DUYỆT & ĐẾN NGÀY HIỆU LỰC (CHẠY TRONG TRANSACTION)
 // =============================================================================
-async function applyAppointmentToEmployee(client, decisionRow) {
+async function applyMovementToEmployee(client, decisionRow, actorRole = 'system') {
   const empId = decisionRow.employee_id;
   const effDate = decisionRow.effective_date;
+  const type = decisionRow.decision_type;
 
-  if (decisionRow.decision_type === 'bo_nhiem') {
-    // 1. Kết thúc chức vụ hiện tại nếu có (mỗi người chỉ giữ 1 chức vụ)
+  // Lấy dữ liệu hiện tại của nhân viên để bảo toàn thông tin khi một phần không thay đổi
+  const empRes = await client.query(
+    `SELECT id, msnv, full_name, department, don_vi, khoi, phong_ban_con, chuc_vu, cong_viec,
+            division_id, department_id, sub_department_id
+     FROM employees WHERE id = $1`,
+    [empId]
+  );
+  if (empRes.rowCount === 0) return;
+  const emp = empRes.rows[0];
+
+  const currentPos = decisionRow.previous_position || emp.cong_viec || emp.chuc_vu || '';
+  const currentDept = decisionRow.previous_department || emp.department || '';
+  const currentBranch = decisionRow.previous_branch || emp.don_vi || '';
+
+  if (type === 'bo_nhiem' || type === 'thuyen_chuyen' || type === 'dieu_dong') {
+    const nextPos = (decisionRow.position_title || '').trim() || currentPos;
+    const nextDept = (decisionRow.department_name || '').trim() || currentDept;
+    const nextBranch = (decisionRow.new_branch || '').trim() || currentBranch;
+    const nextDivName = (decisionRow.division_name || '').trim() || emp.khoi || '';
+    const nextSubDeptName = (decisionRow.new_sub_department || decisionRow.sub_department_name || '').trim();
+
+    // 1. Kết thúc bản ghi lịch sử hiện tại (không làm mất lịch sử cũ)
     await client.query(
       `UPDATE employee_position_histories
        SET is_current = false,
@@ -163,110 +214,132 @@ async function applyAppointmentToEmployee(client, decisionRow) {
       [empId, effDate, decisionRow.id]
     );
 
-    await client.query(
-      `UPDATE appointment_decisions
-       SET status = 'replaced', updated_at = CURRENT_TIMESTAMP
-       WHERE employee_id = $1
-         AND decision_type = 'bo_nhiem'
-         AND status = 'effective'
-         AND id <> $2`,
-      [empId, decisionRow.id]
-    );
-
-    // 2. Kích hoạt bản ghi lịch sử chức vụ tương ứng
+    // 2. Tạo hoặc cập nhật bản ghi lịch sử mới
     const histRes = await client.query(
       `UPDATE employee_position_histories
        SET is_current = true,
            status = 'active',
-           position_title = $2,
-           division_name = $3,
-           department_name = $4,
-           sub_department_name = $5,
-           appointment_number = $6,
-           start_date = $7::date,
-           term_end_date = $8::date,
+           movement_type = $2,
+           position_title = $3,
+           previous_position = $4,
+           previous_department = $5,
+           previous_branch = $6,
+           new_branch = $7,
+           division_name = $8,
+           department_name = $9,
+           sub_department_name = $10,
+           appointment_number = $11,
+           decision_number = $11,
+           approver_name = $12,
+           reason = $13,
+           decision_status = 'executed',
+           start_date = $14::date,
+           term_end_date = $15::date,
+           dispatch_end_date = $16::date,
+           duration_text = $17,
            end_date = NULL,
            updated_at = CURRENT_TIMESTAMP
        WHERE appointment_decision_id = $1
        RETURNING id`,
       [
         decisionRow.id,
-        decisionRow.position_title,
-        decisionRow.division_name || '',
-        decisionRow.department_name || '',
-        decisionRow.sub_department_name || '',
-        decisionRow.decision_number,
+        type,
+        nextPos,
+        currentPos,
+        currentDept,
+        currentBranch,
+        nextBranch,
+        nextDivName,
+        nextDept,
+        nextSubDeptName,
+        decisionRow.decision_number || '',
+        decisionRow.approver_name || decisionRow.signer_name || '',
+        decisionRow.reason || '',
         effDate,
         decisionRow.end_date || null,
+        decisionRow.dispatch_end_date || null,
+        decisionRow.duration_text || '',
       ]
     );
 
     if (histRes.rowCount === 0) {
       await client.query(
         `INSERT INTO employee_position_histories (
-           id, employee_id, msnv, full_name, position_title,
+           id, employee_id, msnv, full_name, movement_type,
+           position_title, previous_position, previous_department, previous_branch, new_branch,
            division_name, department_name, sub_department_name,
-           appointment_decision_id, appointment_number,
-           start_date, term_end_date, is_current, status, note, owner_id
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12::date,true,'active',$13,$14)`,
+           appointment_decision_id, appointment_number, decision_number,
+           approver_name, reason, decision_status,
+           start_date, term_end_date, dispatch_end_date, duration_text,
+           is_current, status, note, owner_id
+         ) VALUES (
+           $1,$2,$3,$4,$5,
+           $6,$7,$8,$9,$10,
+           $11,$12,$13,
+           $14,$15,$15,
+           $16,$17,'executed',
+           $18::date,$19::date,$20::date,$21,
+           true,'active',$22,$23
+         )`,
         [
           `pos_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
           empId,
-          decisionRow.msnv || '',
-          decisionRow.full_name || '',
-          decisionRow.position_title,
-          decisionRow.division_name || '',
-          decisionRow.department_name || '',
-          decisionRow.sub_department_name || '',
+          emp.msnv || decisionRow.msnv || '',
+          emp.full_name || decisionRow.full_name || '',
+          type,
+          nextPos,
+          currentPos,
+          currentDept,
+          currentBranch,
+          nextBranch,
+          nextDivName,
+          nextDept,
+          nextSubDeptName,
           decisionRow.id,
-          decisionRow.decision_number,
+          decisionRow.decision_number || '',
+          decisionRow.approver_name || decisionRow.signer_name || '',
+          decisionRow.reason || '',
           effDate,
           decisionRow.end_date || null,
+          decisionRow.dispatch_end_date || null,
+          decisionRow.duration_text || '',
           decisionRow.notes || '',
           decisionRow.owner_id || WORKSPACE_ID,
         ]
       );
     }
 
-    // 3. Cập nhật chức vụ, công việc & đơn vị/phòng ban hiện tại trên bảng employees
+    // 3. Tự động cập nhật hồ sơ nhân viên (chức vụ, công việc, phòng ban, chi nhánh)
     await client.query(
       `UPDATE employees
        SET chuc_vu = $2,
            cong_viec = $2,
-           department = CASE WHEN $3 <> '' THEN $3 ELSE department END,
-           phong_ban = CASE WHEN $3 <> '' THEN $3 ELSE phong_ban END,
-           khoi = CASE WHEN $4 <> '' THEN $4 ELSE khoi END,
-           phong_ban_con = CASE WHEN $5 <> '' THEN $5 ELSE phong_ban_con END,
-           division_id = CASE WHEN $6 <> '' THEN $6 ELSE division_id END,
-           department_id = CASE WHEN $7 <> '' THEN $7 ELSE department_id END,
-           sub_department_id = CASE WHEN $8 <> '' THEN $8 ELSE sub_department_id END,
+           don_vi = CASE WHEN $3 <> '' THEN $3 ELSE don_vi END,
+           department = CASE WHEN $4 <> '' THEN $4 ELSE department END,
+           phong_ban = CASE WHEN $4 <> '' THEN $4 ELSE phong_ban END,
+           khoi = CASE WHEN $5 <> '' THEN $5 ELSE khoi END,
+           phong_ban_con = CASE WHEN $6 <> '' THEN $6 ELSE phong_ban_con END,
+           division_id = CASE WHEN $7 <> '' THEN $7 ELSE division_id END,
+           department_id = CASE WHEN $8 <> '' THEN $8 ELSE department_id END,
+           sub_department_id = CASE WHEN $9 <> '' THEN $9 ELSE sub_department_id END,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = $1`,
       [
         empId,
-        decisionRow.position_title,
-        decisionRow.department_name || '',
-        decisionRow.division_name || '',
-        decisionRow.sub_department_name || '',
+        nextPos,
+        (decisionRow.new_branch || '').trim(),
+        (decisionRow.department_name || '').trim(),
+        (decisionRow.division_name || '').trim(),
+        nextSubDeptName,
         decisionRow.division_id || '',
         decisionRow.department_id || '',
         decisionRow.sub_department_id || '',
       ]
     );
-
-    // 4. Đánh dấu quyết định đã được áp dụng
-    await client.query(
-      `UPDATE appointment_decisions
-       SET applied_to_employee = true,
-           status = 'effective',
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
-      [decisionRow.id]
-    );
-  } else if (decisionRow.decision_type === 'mien_nhiem') {
-    // 1. Tìm chức vụ đang giữ để kết thúc
+  } else if (type === 'mien_nhiem') {
+    const dismissedPos = (decisionRow.position_title || '').trim() || currentPos;
     const activeHist = await client.query(
-      `SELECT id, appointment_decision_id
+      `SELECT id
        FROM employee_position_histories
        WHERE employee_id = $1 AND is_current = true
        ORDER BY start_date DESC, created_at DESC
@@ -275,7 +348,6 @@ async function applyAppointmentToEmployee(client, decisionRow) {
     );
 
     if (activeHist.rowCount > 0) {
-      const h = activeHist.rows[0];
       await client.query(
         `UPDATE employee_position_histories
          SET is_current = false,
@@ -285,45 +357,50 @@ async function applyAppointmentToEmployee(client, decisionRow) {
              dismissal_number = $4,
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $1`,
-        [h.id, effDate, decisionRow.id, decisionRow.decision_number]
-      );
-
-      if (h.appointment_decision_id) {
-        await client.query(
-          `UPDATE appointment_decisions
-           SET status = 'dismissed', updated_at = CURRENT_TIMESTAMP
-           WHERE id = $1`,
-          [h.appointment_decision_id]
-        );
-      }
-    } else {
-      // Nếu nhân sự trước đó chỉ có chức vụ từ hồ sơ (chưa có quyết định bổ nhiệm), vẫn ghi nhận lịch sử miễn nhiệm
-      await client.query(
-        `INSERT INTO employee_position_histories (
-           id, employee_id, msnv, full_name, position_title,
-           division_name, department_name, sub_department_name,
-           dismissal_decision_id, dismissal_number,
-           start_date, end_date, is_current, status, note, owner_id
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$11::date,false,'dismissed',$12,$13)`,
-        [
-          `pos_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
-          empId,
-          decisionRow.msnv || '',
-          decisionRow.full_name || '',
-          decisionRow.position_title,
-          decisionRow.division_name || '',
-          decisionRow.department_name || '',
-          decisionRow.sub_department_name || '',
-          decisionRow.id,
-          decisionRow.decision_number,
-          effDate,
-          decisionRow.reason || decisionRow.notes || '',
-          decisionRow.owner_id || WORKSPACE_ID,
-        ]
+        [activeHist.rows[0].id, effDate, decisionRow.id, decisionRow.decision_number || '']
       );
     }
 
-    // 2. Xóa chức vụ & công việc hiện tại của nhân sự (vì mỗi người chỉ giữ 1 chức vụ)
+    // Ghi nhận dòng lịch sử miễn nhiệm để Timeline hiển thị đầy đủ
+    await client.query(
+      `INSERT INTO employee_position_histories (
+         id, employee_id, msnv, full_name, movement_type,
+         position_title, previous_position, previous_department, previous_branch, new_branch,
+         division_name, department_name, sub_department_name,
+         dismissal_decision_id, dismissal_number, decision_number,
+         approver_name, reason, decision_status,
+         start_date, end_date, is_current, status, note, owner_id
+       ) VALUES (
+         $1,$2,$3,$4,'mien_nhiem',
+         $5,$6,$7,$8,$8,
+         $9,$10,$11,
+         $12,$13,$13,
+         $14,$15,'executed',
+         $16::date,$16::date,false,'dismissed',$17,$18
+       )`,
+      [
+        `pos_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        empId,
+        emp.msnv || decisionRow.msnv || '',
+        emp.full_name || decisionRow.full_name || '',
+        dismissedPos,
+        dismissedPos,
+        currentDept,
+        currentBranch,
+        decisionRow.division_name || emp.khoi || '',
+        decisionRow.department_name || currentDept,
+        decisionRow.sub_department_name || '',
+        decisionRow.id,
+        decisionRow.decision_number || '',
+        decisionRow.approver_name || decisionRow.signer_name || '',
+        decisionRow.reason || '',
+        effDate,
+        decisionRow.notes || '',
+        decisionRow.owner_id || WORKSPACE_ID,
+      ]
+    );
+
+    // Xóa chức vụ quản lý / chức vụ bị miễn nhiệm trên hồ sơ nhân viên
     await client.query(
       `UPDATE employees
        SET chuc_vu = '',
@@ -332,17 +409,27 @@ async function applyAppointmentToEmployee(client, decisionRow) {
        WHERE id = $1`,
       [empId]
     );
-
-    // 3. Đánh dấu quyết định miễn nhiệm đã được áp dụng
-    await client.query(
-      `UPDATE appointment_decisions
-       SET applied_to_employee = true,
-           status = 'effective',
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = $1`,
-      [decisionRow.id]
-    );
   }
+
+  // Đánh dấu quyết định đã thực hiện
+  await client.query(
+    `UPDATE appointment_decisions
+     SET applied_to_employee = true,
+         status = 'executed',
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = $1`,
+    [decisionRow.id]
+  );
+
+  await writeMovementLog(client, {
+    movementId: decisionRow.id,
+    employeeId: empId,
+    action: 'EXECUTE',
+    actorRole,
+    note: `Đã thực hiện biến động (${type}) và cập nhật hồ sơ nhân viên.`,
+    oldStatus: decisionRow.status,
+    newStatus: 'executed',
+  });
 }
 
 export async function syncDueAppointmentDecisions(externalClient = null) {
@@ -351,40 +438,20 @@ export async function syncDueAppointmentDecisions(externalClient = null) {
   try {
     if (manageTx) await client.query('BEGIN');
 
+    // Chỉ thực hiện các quyết định ĐÃ PHÊ DUYỆT ('approved') và đến ngày hiệu lực
+    // Tuyệt đối không thực hiện các quyết định ở trạng thái 'draft' hoặc 'pending_approval'
     const dueRes = await client.query(
       `SELECT *
        FROM appointment_decisions
        WHERE applied_to_employee = false
-         AND status = 'pending_effective'
+         AND status = 'approved'
          AND effective_date <= CURRENT_DATE
        ORDER BY effective_date ASC, created_at ASC`
     );
 
     for (const row of dueRes.rows) {
-      await applyAppointmentToEmployee(client, row);
+      await applyMovementToEmployee(client, row, 'system_auto');
     }
-
-    // Cập nhật trạng thái hết nhiệm kỳ nếu quá end_date
-    await client.query(
-      `UPDATE appointment_decisions
-       SET status = 'expired', updated_at = CURRENT_TIMESTAMP
-       WHERE decision_type = 'bo_nhiem'
-         AND status = 'effective'
-         AND end_date IS NOT NULL
-         AND end_date < CURRENT_DATE`
-    );
-
-    // Đảm bảo đồng bộ cong_viec cho các quyết định bổ nhiệm đang hiệu lực
-    await client.query(
-      `UPDATE employees e
-       SET cong_viec = d.position_title
-       FROM appointment_decisions d
-       WHERE d.employee_id = e.id
-         AND d.decision_type = 'bo_nhiem'
-         AND d.status = 'effective'
-         AND d.applied_to_employee = true
-         AND COALESCE(e.cong_viec, '') <> d.position_title`
-    );
 
     if (manageTx) await client.query('COMMIT');
   } catch (err) {
@@ -393,20 +460,27 @@ export async function syncDueAppointmentDecisions(externalClient = null) {
         await client.query('ROLLBACK');
       } catch {}
     }
-    console.error('[Appointments] Lỗi đồng bộ quyết định đến hạn hiệu lực:', err);
+    console.error('[Movements] Lỗi đồng bộ biến động đến hạn hiệu lực:', err);
   } finally {
     if (manageTx) client.release();
   }
 }
 
 function mapDecisionRow(r) {
+  const dispatchEnd = r.dispatch_end_date ? new Date(r.dispatch_end_date).toISOString().slice(0, 10) : '';
+  const isDispatchExpired =
+    r.decision_type === 'dieu_dong' &&
+    r.status === 'executed' &&
+    Boolean(dispatchEnd) &&
+    dispatchEnd < todayIsoDate();
+
   return {
     id: r.id,
     decisionType: r.decision_type,
     employeeId: r.employee_id,
     msnv: r.msnv,
     fullName: r.full_name,
-    positionTitle: r.position_title,
+    positionTitle: r.position_title || '',
     divisionId: r.division_id || '',
     divisionName: r.division_name || '',
     departmentId: r.department_id || '',
@@ -415,11 +489,24 @@ function mapDecisionRow(r) {
     subDepartmentName: r.sub_department_name || '',
     previousPosition: r.previous_position || '',
     previousDepartment: r.previous_department || '',
-    decisionNumber: r.decision_number,
+    previousBranch: r.previous_branch || '',
+    newBranch: r.new_branch || '',
+    previousSubDepartment: r.previous_sub_department || '',
+    newSubDepartment: r.new_sub_department || '',
+    decisionNumber: r.decision_number || '',
     signDate: r.sign_date ? new Date(r.sign_date).toISOString().slice(0, 10) : '',
     effectiveDate: r.effective_date ? new Date(r.effective_date).toISOString().slice(0, 10) : '',
     endDate: r.end_date ? new Date(r.end_date).toISOString().slice(0, 10) : '',
+    dispatchEndDate: dispatchEnd,
+    durationText: r.duration_text || '',
+    isDispatchExpired,
     signerName: r.signer_name || '',
+    approverName: r.approver_name || r.signer_name || '',
+    approvedBy: r.approved_by || '',
+    approvedAt: r.approved_at || null,
+    cancelledBy: r.cancelled_by || '',
+    cancelledAt: r.cancelled_at || null,
+    cancelReason: r.cancel_reason || '',
     reason: r.reason || '',
     notes: r.notes || '',
     attachmentName: r.attachment_name || '',
@@ -441,9 +528,12 @@ function mapPositionHistoryRow(r) {
     employeeId: r.employee_id,
     msnv: r.msnv,
     fullName: r.full_name,
-    positionTitle: r.position_title,
+    movementType: r.movement_type || 'bo_nhiem',
+    positionTitle: r.position_title || '',
     previousPosition: r.previous_position || '',
     previousDepartment: r.previous_department || '',
+    previousBranch: r.previous_branch || '',
+    newBranch: r.new_branch || '',
     divisionName: r.division_name || '',
     departmentName: r.department_name || '',
     subDepartmentName: r.sub_department_name || '',
@@ -451,9 +541,15 @@ function mapPositionHistoryRow(r) {
     dismissalDecisionId: r.dismissal_decision_id || null,
     appointmentNumber: r.appointment_number || '',
     dismissalNumber: r.dismissal_number || '',
+    decisionNumber: r.decision_number || r.appointment_number || r.dismissal_number || '',
+    approverName: r.approver_name || '',
+    reason: r.reason || '',
+    decisionStatus: r.decision_status || 'executed',
     startDate: r.start_date ? new Date(r.start_date).toISOString().slice(0, 10) : '',
     endDate: r.end_date ? new Date(r.end_date).toISOString().slice(0, 10) : '',
     termEndDate: r.term_end_date ? new Date(r.term_end_date).toISOString().slice(0, 10) : '',
+    dispatchEndDate: r.dispatch_end_date ? new Date(r.dispatch_end_date).toISOString().slice(0, 10) : '',
+    durationText: r.duration_text || '',
     isCurrent: Boolean(r.is_current),
     status: r.status,
     note: r.note || '',
@@ -463,18 +559,18 @@ function mapPositionHistoryRow(r) {
 }
 
 // =============================================================================
-// 1. DANH SÁCH QUYẾT ĐỊNH BỔ NHIỆM / MIỄN NHIỆM (CÓ LỌC & TÌM KIẾM)
+// 1. DANH SÁCH BIẾN ĐỘNG NHÂN SỰ (4 LOẠI, LỌC ĐA TIÊU CHÍ + CẢNH BÁO ĐIỀU ĐỘNG)
 // =============================================================================
 router.get('/appointments', async (req, res) => {
   try {
     await syncDueAppointmentDecisions();
 
-    const { type, search, position, department, status, fromDate, toDate } = req.query;
+    const { type, search, position, department, branch, status, fromDate, toDate } = req.query;
     const conditions = [];
     const params = [];
 
-    if (type === 'bo_nhiem' || type === 'mien_nhiem') {
-      params.push(type);
+    if (type && VALID_MOVEMENT_TYPES.has(String(type))) {
+      params.push(String(type));
       conditions.push(`d.decision_type = $${params.length}`);
     }
     if (search && String(search).trim()) {
@@ -489,7 +585,11 @@ router.get('/appointments', async (req, res) => {
     }
     if (department && String(department).trim()) {
       params.push(String(department).trim());
-      conditions.push(`d.department_name = $${params.length}`);
+      conditions.push(`(d.department_name = $${params.length} OR d.previous_department = $${params.length})`);
+    }
+    if (branch && String(branch).trim()) {
+      params.push(`%${String(branch).trim()}%`);
+      conditions.push(`(d.new_branch ILIKE $${params.length} OR d.previous_branch ILIKE $${params.length})`);
     }
     if (status && String(status).trim()) {
       params.push(String(status).trim());
@@ -513,23 +613,42 @@ router.get('/appointments', async (req, res) => {
       params
     );
 
+    const decisions = result.rows.map(mapDecisionRow);
+
+    // Tìm các quyết định Điều động đã hết thời hạn (chỉ báo cho nhân sự, không tự hoàn trả)
+    const expiredDispatchesRes = await pool.query(
+      `SELECT id, msnv, full_name AS "fullName", department_name AS "departmentName",
+              new_branch AS "newBranch", position_title AS "positionTitle",
+              dispatch_end_date AS "dispatchEndDate"
+       FROM appointment_decisions
+       WHERE decision_type = 'dieu_dong'
+         AND status = 'executed'
+         AND dispatch_end_date IS NOT NULL
+         AND dispatch_end_date < CURRENT_DATE
+       ORDER BY dispatch_end_date DESC`
+    );
+
     return res.json({
       success: true,
-      decisions: result.rows.map(mapDecisionRow),
+      decisions,
+      expiredDispatches: expiredDispatchesRes.rows.map((r) => ({
+        ...r,
+        dispatchEndDate: r.dispatchEndDate ? new Date(r.dispatchEndDate).toISOString().slice(0, 10) : '',
+      })),
     });
   } catch (err) {
     console.error('[GET /appointments] Lỗi:', err);
-    return res.status(500).json({ success: false, error: 'Không thể tải danh sách quyết định: ' + err.message });
+    return res.status(500).json({ success: false, error: 'Không thể tải danh sách biến động nhân sự: ' + err.message });
   }
 });
 
 // =============================================================================
-// 2. LỊCH SỬ CHỨC VỤ TOÀN CÔNG TY HOẶC THEO NHÂN SỰ
+// 2. LỊCH SỬ BIẾN ĐỘNG & NHẬT KÝ THAO TÁC
 // =============================================================================
 router.get('/appointments/position-histories', async (req, res) => {
   try {
     await syncDueAppointmentDecisions();
-    const { employeeId, search } = req.query;
+    const { employeeId, search, movementType } = req.query;
 
     const conditions = [];
     const params = [];
@@ -537,23 +656,33 @@ router.get('/appointments/position-histories', async (req, res) => {
       params.push(String(employeeId).trim());
       conditions.push(`h.employee_id = $${params.length}`);
     }
+    if (movementType && VALID_MOVEMENT_TYPES.has(String(movementType))) {
+      params.push(String(movementType));
+      conditions.push(`COALESCE(h.movement_type, ad.decision_type, md.decision_type, 'bo_nhiem') = $${params.length}`);
+    }
     if (search && String(search).trim()) {
       params.push(`%${String(search).trim()}%`);
       conditions.push(
-        `(h.full_name ILIKE $${params.length} OR h.msnv ILIKE $${params.length} OR h.position_title ILIKE $${params.length} OR h.department_name ILIKE $${params.length})`
+        `(h.full_name ILIKE $${params.length} OR h.msnv ILIKE $${params.length} OR h.position_title ILIKE $${params.length} OR h.department_name ILIKE $${params.length} OR h.new_branch ILIKE $${params.length})`
       );
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const result = await pool.query(
       `SELECT h.*,
-              COALESCE(ad.previous_position, md.previous_position, '') AS previous_position,
-              COALESCE(ad.previous_department, md.previous_department, '') AS previous_department
+              COALESCE(NULLIF(h.movement_type, ''), ad.decision_type, md.decision_type, 'bo_nhiem') AS movement_type,
+              COALESCE(NULLIF(h.previous_position, ''), ad.previous_position, md.previous_position, '') AS previous_position,
+              COALESCE(NULLIF(h.previous_department, ''), ad.previous_department, md.previous_department, '') AS previous_department,
+              COALESCE(NULLIF(h.previous_branch, ''), ad.previous_branch, md.previous_branch, '') AS previous_branch,
+              COALESCE(NULLIF(h.new_branch, ''), ad.new_branch, md.new_branch, '') AS new_branch,
+              COALESCE(NULLIF(h.approver_name, ''), ad.approver_name, ad.signer_name, md.approver_name, md.signer_name, '') AS approver_name,
+              COALESCE(NULLIF(h.reason, ''), ad.reason, md.reason, '') AS reason,
+              COALESCE(NULLIF(h.decision_number, ''), h.appointment_number, h.dismissal_number, '') AS decision_number
        FROM employee_position_histories h
        LEFT JOIN appointment_decisions ad ON ad.id = h.appointment_decision_id
        LEFT JOIN appointment_decisions md ON md.id = h.dismissal_decision_id
        ${whereClause}
-       ORDER BY h.is_current DESC, h.start_date DESC, h.created_at DESC`,
+       ORDER BY h.start_date DESC, h.created_at DESC`,
       params
     );
 
@@ -563,7 +692,7 @@ router.get('/appointments/position-histories', async (req, res) => {
     });
   } catch (err) {
     console.error('[GET /appointments/position-histories] Lỗi:', err);
-    return res.status(500).json({ success: false, error: 'Không thể tải lịch sử chức vụ: ' + err.message });
+    return res.status(500).json({ success: false, error: 'Không thể tải lịch sử biến động: ' + err.message });
   }
 });
 
@@ -572,16 +701,23 @@ router.get('/appointments/by-employee/:employeeId', async (req, res) => {
     await syncDueAppointmentDecisions();
     const { employeeId } = req.params;
 
-    const [empRes, histRes, decRes] = await Promise.all([
+    const [empRes, histRes, decRes, logRes] = await Promise.all([
       pool.query(
-        `SELECT id, msnv, full_name AS "fullName", department, chuc_vu AS "chucVu", ngay_vao AS "ngayVao"
+        `SELECT id, msnv, full_name AS "fullName", department, don_vi AS "donVi",
+                chuc_vu AS "chucVu", cong_viec AS "congViec", ngay_vao AS "ngayVao"
          FROM employees WHERE id = $1`,
         [employeeId]
       ),
       pool.query(
         `SELECT h.*,
-                COALESCE(ad.previous_position, md.previous_position, '') AS previous_position,
-                COALESCE(ad.previous_department, md.previous_department, '') AS previous_department
+                COALESCE(NULLIF(h.movement_type, ''), ad.decision_type, md.decision_type, 'bo_nhiem') AS movement_type,
+                COALESCE(NULLIF(h.previous_position, ''), ad.previous_position, md.previous_position, '') AS previous_position,
+                COALESCE(NULLIF(h.previous_department, ''), ad.previous_department, md.previous_department, '') AS previous_department,
+                COALESCE(NULLIF(h.previous_branch, ''), ad.previous_branch, md.previous_branch, '') AS previous_branch,
+                COALESCE(NULLIF(h.new_branch, ''), ad.new_branch, md.new_branch, '') AS new_branch,
+                COALESCE(NULLIF(h.approver_name, ''), ad.approver_name, ad.signer_name, md.approver_name, md.signer_name, '') AS approver_name,
+                COALESCE(NULLIF(h.reason, ''), ad.reason, md.reason, '') AS reason,
+                COALESCE(NULLIF(h.decision_number, ''), h.appointment_number, h.dismissal_number, '') AS decision_number
          FROM employee_position_histories h
          LEFT JOIN appointment_decisions ad ON ad.id = h.appointment_decision_id
          LEFT JOIN appointment_decisions md ON md.id = h.dismissal_decision_id
@@ -595,6 +731,13 @@ router.get('/appointments/by-employee/:employeeId', async (req, res) => {
          ORDER BY effective_date DESC, created_at DESC`,
         [employeeId]
       ),
+      pool.query(
+        `SELECT * FROM personnel_movement_logs
+         WHERE employee_id = $1
+         ORDER BY created_at DESC
+         LIMIT 50`,
+        [employeeId]
+      ),
     ]);
 
     if (empRes.rowCount === 0) {
@@ -606,10 +749,23 @@ router.get('/appointments/by-employee/:employeeId', async (req, res) => {
       employee: empRes.rows[0],
       histories: histRes.rows.map(mapPositionHistoryRow),
       decisions: decRes.rows.map(mapDecisionRow),
+      logs: logRes.rows,
     });
   } catch (err) {
     console.error('[GET /appointments/by-employee/:employeeId] Lỗi:', err);
-    return res.status(500).json({ success: false, error: 'Lỗi tải lịch sử chức vụ: ' + err.message });
+    return res.status(500).json({ success: false, error: 'Lỗi tải lịch sử biến động: ' + err.message });
+  }
+});
+
+router.get('/appointments/:id/logs', async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT * FROM personnel_movement_logs WHERE movement_id = $1 ORDER BY created_at DESC`,
+      [req.params.id]
+    );
+    return res.json({ success: true, logs: result.rows });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
 });
 
@@ -621,7 +777,7 @@ router.get('/appointments/:id', async (req, res) => {
     await syncDueAppointmentDecisions();
     const result = await pool.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [req.params.id]);
     if (result.rowCount === 0) {
-      return res.status(404).json({ success: false, error: 'Không tìm thấy quyết định.' });
+      return res.status(404).json({ success: false, error: 'Không tìm thấy quyết định biến động.' });
     }
     return res.json({ success: true, decision: mapDecisionRow(result.rows[0]) });
   } catch (err) {
@@ -659,7 +815,7 @@ router.get('/appointments/:id/attachment', async (req, res) => {
 });
 
 // =============================================================================
-// 4. TẠO MỚI QUYẾT ĐỊNH BỔ NHIỆM / MIỄN NHIỆM (TRANSACTION)
+// 4. TẠO MỚI BIẾN ĐỘNG NHÂN SỰ (4 LOẠI, QUY TRÌNH TRẠNG THÁI & TRANSACTION)
 // =============================================================================
 router.post('/appointments', requireCreateEditPermission, async (req, res) => {
   const client = await pool.connect();
@@ -669,54 +825,66 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
     const {
       decisionType,
       employeeId,
-      positionTitle,
+      positionTitle = '',
       divisionId = '',
       divisionName = '',
       departmentId = '',
       departmentName = '',
       subDepartmentId = '',
       subDepartmentName = '',
-      decisionNumber,
+      newBranch = '',
+      decisionNumber = '',
       signDate,
       effectiveDate,
       endDate = null,
+      dispatchEndDate = null,
+      durationText = '',
       signerName = '',
+      approverName = '',
       reason = '',
       notes = '',
+      initialStatus = 'pending_approval', // 'draft' | 'pending_approval' | 'approved'
       attachmentBase64,
       attachmentName,
       attachmentMime,
     } = req.body || {};
 
-    if (!['bo_nhiem', 'mien_nhiem'].includes(decisionType)) {
-      return res.status(400).json({ success: false, error: 'Loại quyết định không hợp lệ.' });
+    if (!VALID_MOVEMENT_TYPES.has(decisionType)) {
+      return res.status(400).json({ success: false, error: 'Loại biến động nhân sự không hợp lệ.' });
     }
     if (!employeeId) {
-      return res.status(400).json({ success: false, error: 'Vui lòng chọn nhân sự.' });
+      return res.status(400).json({ success: false, error: 'Vui lòng chọn nhân viên.' });
     }
-    if (!positionTitle || !String(positionTitle).trim()) {
-      return res.status(400).json({ success: false, error: 'Vui lòng nhập chức vụ.' });
+    if (decisionType === 'bo_nhiem' && !String(positionTitle).trim()) {
+      return res.status(400).json({ success: false, error: 'Vui lòng nhập chức vụ được bổ nhiệm.' });
     }
-    if (!decisionNumber || !String(decisionNumber).trim()) {
-      return res.status(400).json({ success: false, error: 'Vui lòng nhập số quyết định.' });
+    if (decisionType === 'mien_nhiem' && (!String(positionTitle).trim() || !String(reason).trim())) {
+      return res.status(400).json({ success: false, error: 'Vui lòng nhập chức vụ bị miễn nhiệm và lý do miễn nhiệm.' });
+    }
+    if ((decisionType === 'thuyen_chuyen' || decisionType === 'dieu_dong') && !String(reason).trim()) {
+      return res.status(400).json({
+        success: false,
+        error: decisionType === 'thuyen_chuyen' ? 'Vui lòng nhập lý do thuyên chuyển.' : 'Vui lòng nhập lý do điều động.',
+      });
     }
 
     const isoSignDate = normalizeIsoDate(signDate);
     const isoEffectiveDate = normalizeIsoDate(effectiveDate);
     const isoEndDate = endDate ? normalizeIsoDate(endDate) : null;
+    const isoDispatchEndDate = dispatchEndDate ? normalizeIsoDate(dispatchEndDate) : null;
 
     if (!isoSignDate || !isoEffectiveDate) {
-      return res.status(400).json({ success: false, error: 'Ngày ký và ngày hiệu lực không hợp lệ.' });
+      return res.status(400).json({ success: false, error: 'Ngày quyết định và ngày hiệu lực không hợp lệ.' });
     }
     if (isoEndDate && isoEndDate < isoEffectiveDate) {
-      return res.status(400).json({
-        success: false,
-        error: 'Ngày kết thúc nhiệm kỳ phải lớn hơn hoặc bằng ngày có hiệu lực.',
-      });
+      return res.status(400).json({ success: false, error: 'Ngày kết thúc nhiệm kỳ phải >= ngày hiệu lực.' });
     }
-    if (decisionType === 'mien_nhiem' && (!reason || !String(reason).trim())) {
-      return res.status(400).json({ success: false, error: 'Vui lòng nhập lý do miễn nhiệm.' });
+    if (isoDispatchEndDate && isoDispatchEndDate < isoEffectiveDate) {
+      return res.status(400).json({ success: false, error: 'Ngày kết thúc điều động phải >= ngày bắt đầu hiệu lực.' });
     }
+
+    const allowedInitial = new Set(['draft', 'pending_approval', 'approved']);
+    const targetStatus = allowedInitial.has(initialStatus) ? initialStatus : 'pending_approval';
 
     if (attachmentBase64 && attachmentName) {
       savedAttachment = saveBase64Attachment(attachmentBase64, attachmentName, attachmentMime);
@@ -724,54 +892,93 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
 
     await client.query('BEGIN');
 
-    // Kiểm tra trùng số quyết định (không phân biệt hoa thường/khoảng trắng)
-    const dupCheck = await client.query(
-      `SELECT id FROM appointment_decisions WHERE LOWER(TRIM(decision_number)) = LOWER(TRIM($1)) LIMIT 1`,
-      [decisionNumber]
-    );
-    if (dupCheck.rowCount > 0) {
-      await client.query('ROLLBACK');
-      if (savedAttachment) removeAttachmentFile(savedAttachment.attachmentPath);
-      return res.status(409).json({
-        success: false,
-        error: `Số quyết định "${String(decisionNumber).trim()}" đã tồn tại trong hệ thống.`,
-      });
+    // Kiểm tra trùng số quyết định CHỈ KHI người dùng có nhập số quyết định
+    const cleanDecisionNumber = String(decisionNumber || '').trim();
+    if (cleanDecisionNumber !== '') {
+      const dupCheck = await client.query(
+        `SELECT id FROM appointment_decisions WHERE LOWER(TRIM(decision_number)) = LOWER(TRIM($1)) LIMIT 1`,
+        [cleanDecisionNumber]
+      );
+      if (dupCheck.rowCount > 0) {
+        await client.query('ROLLBACK');
+        if (savedAttachment) removeAttachmentFile(savedAttachment.attachmentPath);
+        return res.status(409).json({
+          success: false,
+          error: `Số quyết định "${cleanDecisionNumber}" đã tồn tại trong hệ thống.`,
+        });
+      }
     }
 
-    // Kiểm tra nhân sự tồn tại
     const empRes = await client.query(
-      `SELECT id, msnv, full_name, department, chuc_vu, cong_viec FROM employees WHERE id = $1`,
+      `SELECT id, msnv, full_name, department, don_vi, phong_ban_con, chuc_vu, cong_viec
+       FROM employees WHERE id = $1`,
       [employeeId]
     );
     if (empRes.rowCount === 0) {
       await client.query('ROLLBACK');
       if (savedAttachment) removeAttachmentFile(savedAttachment.attachmentPath);
-      return res.status(404).json({ success: false, error: 'Không tìm thấy nhân sự được chọn.' });
+      return res.status(404).json({ success: false, error: 'Không tìm thấy nhân viên được chọn.' });
     }
     const emp = empRes.rows[0];
 
-    const finalDeptName = String(departmentName || emp.department || '').trim();
-    if (!finalDeptName) {
-      await client.query('ROLLBACK');
-      if (savedAttachment) removeAttachmentFile(savedAttachment.attachmentPath);
-      return res.status(400).json({ success: false, error: 'Vui lòng chọn đơn vị/phòng ban công tác.' });
+    // Kiểm tra xung đột thời gian hiệu lực chồng chéo (khi không phải bản nháp)
+    if (targetStatus !== 'draft') {
+      const conflictRes = await client.query(
+        `SELECT id, decision_type, effective_date
+         FROM appointment_decisions
+         WHERE employee_id = $1
+           AND status IN ('pending_approval', 'approved')
+           AND effective_date = $2::date
+         LIMIT 1`,
+        [emp.id, isoEffectiveDate]
+      );
+      if (conflictRes.rowCount > 0) {
+        await client.query('ROLLBACK');
+        if (savedAttachment) removeAttachmentFile(savedAttachment.attachmentPath);
+        return res.status(409).json({
+          success: false,
+          error: `Nhân viên này đã có một quyết định biến động khác chờ duyệt/đã duyệt trùng ngày hiệu lực (${isoEffectiveDate}).`,
+        });
+      }
     }
 
-    const isFuture = isoEffectiveDate > todayIsoDate();
-    const newId = `dec_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const prevPos = emp.cong_viec || emp.chuc_vu || '';
+    const prevDept = emp.department || '';
+    const prevBranch = emp.don_vi || '';
+    const prevSubDept = emp.phong_ban_con || '';
+
+    const finalDeptName = String(departmentName || prevDept || '').trim();
+    const finalPosTitle =
+      decisionType === 'thuyen_chuyen' || decisionType === 'dieu_dong'
+        ? String(positionTitle || prevPos || '').trim()
+        : String(positionTitle || '').trim();
+    const finalApprover = String(approverName || signerName || '').trim();
     const userRole = getUserRole(req);
+    const newId = `mov_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
     const insertRes = await client.query(
       `INSERT INTO appointment_decisions (
          id, decision_type, employee_id, msnv, full_name,
          position_title, division_id, division_name, department_id, department_name,
-         sub_department_id, sub_department_name, previous_position, previous_department,
-         decision_number, sign_date, effective_date, end_date, signer_name, reason, notes,
+         sub_department_id, sub_department_name,
+         previous_position, previous_department, previous_branch, new_branch,
+         previous_sub_department, new_sub_department,
+         decision_number, sign_date, effective_date, end_date, dispatch_end_date, duration_text,
+         signer_name, approver_name, approved_by, approved_at,
+         reason, notes,
          attachment_name, attachment_path, attachment_mime, attachment_size,
          status, applied_to_employee, created_by, updated_by, owner_id
        ) VALUES (
-         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::date,$17::date,$18::date,$19,$20,$21,
-         $22,$23,$24,$25,$26,$27,$28,$28,$29
+         $1,$2,$3,$4,$5,
+         $6,$7,$8,$9,$10,
+         $11,$12,
+         $13,$14,$15,$16,
+         $17,$18,
+         $19,$20::date,$21::date,$22::date,$23::date,$24,
+         $25,$26,$27,$28,
+         $29,$30,
+         $31,$32,$33,$34,
+         $35,false,$36,$36,$37
        )
        RETURNING *`,
       [
@@ -780,79 +987,72 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
         emp.id,
         emp.msnv || '',
         emp.full_name || '',
-        String(positionTitle).trim(),
+        finalPosTitle,
         divisionId,
         divisionName,
         departmentId,
         finalDeptName,
         subDepartmentId,
         subDepartmentName,
-        emp.cong_viec || emp.chuc_vu || '',
-        emp.department || '',
-        String(decisionNumber).trim(),
+        prevPos,
+        prevDept,
+        prevBranch,
+        String(newBranch || '').trim(),
+        prevSubDept,
+        subDepartmentName,
+        cleanDecisionNumber,
         isoSignDate,
         isoEffectiveDate,
-        isoEndDate,
-        String(signerName || '').trim(),
+        decisionType === 'bo_nhiem' ? isoEndDate : null,
+        decisionType === 'dieu_dong' ? isoDispatchEndDate : null,
+        decisionType === 'dieu_dong' ? String(durationText || '').trim() : '',
+        finalApprover,
+        finalApprover,
+        targetStatus === 'approved' ? userRole : '',
+        targetStatus === 'approved' ? new Date() : null,
         String(reason || '').trim(),
         String(notes || '').trim(),
         savedAttachment?.attachmentName || '',
         savedAttachment?.attachmentPath || '',
         savedAttachment?.attachmentMime || '',
         savedAttachment?.attachmentSize || 0,
-        isFuture ? 'pending_effective' : 'effective',
-        false,
+        targetStatus,
         userRole,
         WORKSPACE_ID,
       ]
     );
 
     const createdRow = insertRes.rows[0];
+    await writeMovementLog(client, {
+      movementId: newId,
+      employeeId: emp.id,
+      action: 'CREATE',
+      actorRole: userRole,
+      note: `Tạo biến động ${decisionType} ở trạng thái ${targetStatus}.`,
+      oldStatus: '',
+      newStatus: targetStatus,
+    });
 
-    if (isFuture) {
-      // Quyết định hiệu lực tương lai: nếu là bổ nhiệm, ghi nhận bản ghi lịch sử trạng thái 'pending'
-      if (decisionType === 'bo_nhiem') {
-        await client.query(
-          `INSERT INTO employee_position_histories (
-             id, employee_id, msnv, full_name, position_title,
-             division_name, department_name, sub_department_name,
-             appointment_decision_id, appointment_number,
-             start_date, term_end_date, is_current, status, note, owner_id
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12::date,false,'pending',$13,$14)`,
-          [
-            `pos_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
-            emp.id,
-            emp.msnv || '',
-            emp.full_name || '',
-            String(positionTitle).trim(),
-            divisionName,
-            finalDeptName,
-            subDepartmentName,
-            createdRow.id,
-            createdRow.decision_number,
-            isoEffectiveDate,
-            isoEndDate,
-            String(notes || '').trim(),
-            WORKSPACE_ID,
-          ]
-        );
+    let message = 'Đã lưu biến động nhân sự thành công.';
+    if (targetStatus === 'draft') {
+      message = 'Đã lưu biến động ở trạng thái Bản nháp (chưa cập nhật hồ sơ nhân viên).';
+    } else if (targetStatus === 'pending_approval') {
+      message = 'Đã gửi biến động sang trạng thái Chờ phê duyệt (chưa cập nhật hồ sơ nhân viên).';
+    } else if (targetStatus === 'approved') {
+      if (isoEffectiveDate <= todayIsoDate()) {
+        await applyMovementToEmployee(client, createdRow, userRole);
+        message = 'Đã phê duyệt và tự động cập nhật hồ sơ nhân viên thành công.';
+      } else {
+        message = `Đã phê duyệt biến động. Hệ thống sẽ tự động cập nhật hồ sơ nhân viên vào ngày ${isoEffectiveDate}.`;
       }
-    } else {
-      // Hiệu lực ngay: áp dụng trực tiếp vào lịch sử chức vụ & nhân sự
-      await applyAppointmentToEmployee(client, createdRow);
     }
 
     await client.query('COMMIT');
-
     const finalRes = await pool.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [newId]);
     return res.status(201).json({
       success: true,
       decision: mapDecisionRow(finalRes.rows[0]),
-      message: isFuture
-        ? 'Đã lưu quyết định ở trạng thái Chờ hiệu lực (sẽ tự động cập nhật khi đến ngày hiệu lực).'
-        : decisionType === 'bo_nhiem'
-          ? 'Đã ban hành quyết định bổ nhiệm và cập nhật chức vụ, đơn vị cho nhân sự.'
-          : 'Đã ban hành quyết định miễn nhiệm và cập nhật trạng thái chức vụ cho nhân sự.',
+      message,
     });
   } catch (err) {
     try {
@@ -867,7 +1067,7 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
 });
 
 // =============================================================================
-// 5. CẬP NHẬT QUYẾT ĐỊNH (TRANSACTION)
+// 5. CẬP NHẬT BIẾN ĐỘNG NHÂN SỰ (CHỈ KHI CHƯA HỦY / CHƯA THỰC HIỆN HOẶC SỬA GHI CHÚ)
 // =============================================================================
 router.put('/appointments/:id', requireCreateEditPermission, async (req, res) => {
   const client = await pool.connect();
@@ -876,18 +1076,22 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
   try {
     const { id } = req.params;
     const {
-      positionTitle,
+      positionTitle = '',
       divisionId = '',
       divisionName = '',
       departmentId = '',
       departmentName = '',
       subDepartmentId = '',
       subDepartmentName = '',
-      decisionNumber,
+      newBranch = '',
+      decisionNumber = '',
       signDate,
       effectiveDate,
       endDate = null,
+      dispatchEndDate = null,
+      durationText = '',
       signerName = '',
+      approverName = '',
       reason = '',
       notes = '',
       attachmentBase64,
@@ -898,32 +1102,27 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
 
     const existingRes = await client.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [id]);
     if (existingRes.rowCount === 0) {
-      return res.status(404).json({ success: false, error: 'Không tìm thấy quyết định cần sửa.' });
+      return res.status(404).json({ success: false, error: 'Không tìm thấy biến động cần sửa.' });
     }
     const existing = existingRes.rows[0];
 
-    if (!positionTitle || !String(positionTitle).trim()) {
-      return res.status(400).json({ success: false, error: 'Vui lòng nhập chức vụ.' });
-    }
-    if (!decisionNumber || !String(decisionNumber).trim()) {
-      return res.status(400).json({ success: false, error: 'Vui lòng nhập số quyết định.' });
+    if (existing.status === 'cancelled') {
+      return res.status(400).json({ success: false, error: 'Không thể chỉnh sửa quyết định đã hủy.' });
     }
 
     const isoSignDate = normalizeIsoDate(signDate);
     const isoEffectiveDate = normalizeIsoDate(effectiveDate);
     const isoEndDate = endDate ? normalizeIsoDate(endDate) : null;
+    const isoDispatchEndDate = dispatchEndDate ? normalizeIsoDate(dispatchEndDate) : null;
 
     if (!isoSignDate || !isoEffectiveDate) {
-      return res.status(400).json({ success: false, error: 'Ngày ký và ngày hiệu lực không hợp lệ.' });
+      return res.status(400).json({ success: false, error: 'Ngày quyết định và ngày hiệu lực không hợp lệ.' });
     }
     if (isoEndDate && isoEndDate < isoEffectiveDate) {
-      return res.status(400).json({
-        success: false,
-        error: 'Ngày kết thúc nhiệm kỳ phải lớn hơn hoặc bằng ngày có hiệu lực.',
-      });
+      return res.status(400).json({ success: false, error: 'Ngày kết thúc nhiệm kỳ phải >= ngày hiệu lực.' });
     }
-    if (existing.decision_type === 'mien_nhiem' && (!reason || !String(reason).trim())) {
-      return res.status(400).json({ success: false, error: 'Vui lòng nhập lý do miễn nhiệm.' });
+    if (isoDispatchEndDate && isoDispatchEndDate < isoEffectiveDate) {
+      return res.status(400).json({ success: false, error: 'Ngày kết thúc điều động phải >= ngày bắt đầu hiệu lực.' });
     }
 
     if (attachmentBase64 && attachmentName) {
@@ -932,20 +1131,22 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
 
     await client.query('BEGIN');
 
-    // Kiểm tra trùng số quyết định (trừ chính nó)
-    const dupCheck = await client.query(
-      `SELECT id FROM appointment_decisions
-       WHERE LOWER(TRIM(decision_number)) = LOWER(TRIM($1)) AND id <> $2
-       LIMIT 1`,
-      [decisionNumber, id]
-    );
-    if (dupCheck.rowCount > 0) {
-      await client.query('ROLLBACK');
-      if (newSavedAttachment) removeAttachmentFile(newSavedAttachment.attachmentPath);
-      return res.status(409).json({
-        success: false,
-        error: `Số quyết định "${String(decisionNumber).trim()}" đã được sử dụng cho quyết định khác.`,
-      });
+    const cleanDecisionNumber = String(decisionNumber || '').trim();
+    if (cleanDecisionNumber !== '') {
+      const dupCheck = await client.query(
+        `SELECT id FROM appointment_decisions
+         WHERE LOWER(TRIM(decision_number)) = LOWER(TRIM($1)) AND id <> $2
+         LIMIT 1`,
+        [cleanDecisionNumber, id]
+      );
+      if (dupCheck.rowCount > 0) {
+        await client.query('ROLLBACK');
+        if (newSavedAttachment) removeAttachmentFile(newSavedAttachment.attachmentPath);
+        return res.status(409).json({
+          success: false,
+          error: `Số quyết định "${cleanDecisionNumber}" đã được sử dụng cho quyết định khác.`,
+        });
+      }
     }
 
     const nextAttachName = newSavedAttachment
@@ -969,12 +1170,8 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
         ? 0
         : existing.attachment_size;
 
-    const isFuture = isoEffectiveDate > todayIsoDate();
-    const nextStatus = isFuture
-      ? 'pending_effective'
-      : existing.status === 'pending_effective'
-        ? 'effective'
-        : existing.status;
+    const finalApprover = String(approverName || signerName || '').trim();
+    const userRole = getUserRole(req);
 
     const updatedRes = await client.query(
       `UPDATE appointment_decisions
@@ -985,93 +1182,71 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
            department_name = $6,
            sub_department_id = $7,
            sub_department_name = $8,
-           decision_number = $9,
-           sign_date = $10::date,
-           effective_date = $11::date,
-           end_date = $12::date,
-           signer_name = $13,
-           reason = $14,
-           notes = $15,
-           attachment_name = $16,
-           attachment_path = $17,
-           attachment_mime = $18,
-           attachment_size = $19,
-           status = $20,
-           updated_by = $21,
+           new_sub_department = $8,
+           new_branch = $9,
+           decision_number = $10,
+           sign_date = $11::date,
+           effective_date = $12::date,
+           end_date = $13::date,
+           dispatch_end_date = $14::date,
+           duration_text = $15,
+           signer_name = $16,
+           approver_name = $16,
+           reason = $17,
+           notes = $18,
+           attachment_name = $19,
+           attachment_path = $20,
+           attachment_mime = $21,
+           attachment_size = $22,
+           updated_by = $23,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = $1
        RETURNING *`,
       [
         id,
-        String(positionTitle).trim(),
+        String(positionTitle || existing.position_title || '').trim(),
         divisionId,
         divisionName,
         departmentId,
         String(departmentName || existing.department_name || '').trim(),
         subDepartmentId,
         subDepartmentName,
-        String(decisionNumber).trim(),
+        String(newBranch || '').trim(),
+        cleanDecisionNumber,
         isoSignDate,
         isoEffectiveDate,
-        isoEndDate,
-        String(signerName || '').trim(),
+        existing.decision_type === 'bo_nhiem' ? isoEndDate : null,
+        existing.decision_type === 'dieu_dong' ? isoDispatchEndDate : null,
+        existing.decision_type === 'dieu_dong' ? String(durationText || '').trim() : '',
+        finalApprover,
         String(reason || '').trim(),
         String(notes || '').trim(),
         nextAttachName,
         nextAttachPath,
         nextAttachMime,
         nextAttachSize,
-        nextStatus,
-        getUserRole(req),
+        userRole,
       ]
     );
 
     const updatedRow = updatedRes.rows[0];
 
-    if (updatedRow.decision_type === 'bo_nhiem') {
-      await client.query(
-        `UPDATE employee_position_histories
-         SET position_title = $2,
-             division_name = $3,
-             department_name = $4,
-             sub_department_name = $5,
-             appointment_number = $6,
-             start_date = $7::date,
-             term_end_date = $8::date,
-             note = $9,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE appointment_decision_id = $1`,
-        [
-          id,
-          updatedRow.position_title,
-          updatedRow.division_name,
-          updatedRow.department_name,
-          updatedRow.sub_department_name,
-          updatedRow.decision_number,
-          isoEffectiveDate,
-          isoEndDate,
-          updatedRow.notes,
-        ]
-      );
-
-      // Nếu quyết định đang hiệu lực, đồng bộ lại thông tin chức vụ & phòng ban lên employees
-      if (!isFuture && updatedRow.status === 'effective') {
-        await applyAppointmentToEmployee(client, updatedRow);
-      }
-    } else if (updatedRow.decision_type === 'mien_nhiem') {
-      await client.query(
-        `UPDATE employee_position_histories
-         SET dismissal_number = $2,
-             end_date = $3::date,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE dismissal_decision_id = $1`,
-        [id, updatedRow.decision_number, isoEffectiveDate]
-      );
-
-      if (!isFuture && !updatedRow.applied_to_employee) {
-        await applyAppointmentToEmployee(client, updatedRow);
-      }
+    // Nếu quyết định đã thực hiện trước đó, đồng bộ lại thông tin mới lên hồ sơ nhân viên & lịch sử
+    if (updatedRow.status === 'executed' && updatedRow.applied_to_employee) {
+      await applyMovementToEmployee(client, updatedRow, userRole);
+    } else if (updatedRow.status === 'approved' && isoEffectiveDate <= todayIsoDate()) {
+      await applyMovementToEmployee(client, updatedRow, userRole);
     }
+
+    await writeMovementLog(client, {
+      movementId: id,
+      employeeId: updatedRow.employee_id,
+      action: 'UPDATE',
+      actorRole: userRole,
+      note: 'Cập nhật thông tin quyết định biến động.',
+      oldStatus: existing.status,
+      newStatus: updatedRow.status,
+    });
 
     await client.query('COMMIT');
 
@@ -1083,7 +1258,7 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
     return res.json({
       success: true,
       decision: mapDecisionRow(finalRes.rows[0]),
-      message: 'Đã cập nhật quyết định thành công.',
+      message: 'Đã cập nhật thông tin biến động nhân sự.',
     });
   } catch (err) {
     try {
@@ -1098,12 +1273,174 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
 });
 
 // =============================================================================
-// 6. XÓA QUYẾT ĐỊNH (CHỈ ADMIN - TRANSACTION)
+// 6. QUY TRÌNH TRẠNG THÁI: GỬI DUYỆT / PHÊ DUYỆT / HỦY QUYẾT ĐỊNH
+// =============================================================================
+router.post('/appointments/:id/submit', requireCreateEditPermission, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const { id } = req.params;
+    await client.query('BEGIN');
+    const existingRes = await client.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [id]);
+    if (existingRes.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Không tìm thấy quyết định.' });
+    }
+    const existing = existingRes.rows[0];
+    if (existing.status !== 'draft') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, error: 'Chỉ có thể gửi duyệt quyết định đang ở trạng thái Bản nháp.' });
+    }
+
+    await client.query(
+      `UPDATE appointment_decisions SET status = 'pending_approval', updated_by = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+      [id, getUserRole(req)]
+    );
+    await writeMovementLog(client, {
+      movementId: id,
+      employeeId: existing.employee_id,
+      action: 'SUBMIT',
+      actorRole: getUserRole(req),
+      note: 'Gửi quyết định chờ phê duyệt.',
+      oldStatus: existing.status,
+      newStatus: 'pending_approval',
+    });
+    await client.query('COMMIT');
+
+    const finalRes = await pool.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [id]);
+    return res.json({ success: true, decision: mapDecisionRow(finalRes.rows[0]), message: 'Đã gửi quyết định sang Chờ phê duyệt.' });
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch {}
+    return res.status(500).json({ success: false, error: err.message });
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/appointments/:id/approve', requireApprovePermission, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const { id } = req.params;
+    const { approverName } = req.body || {};
+    const userRole = getUserRole(req);
+
+    await client.query('BEGIN');
+    const existingRes = await client.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [id]);
+    if (existingRes.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Không tìm thấy quyết định.' });
+    }
+    const existing = existingRes.rows[0];
+    if (!['draft', 'pending_approval'].includes(existing.status)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, error: 'Chỉ có thể phê duyệt quyết định đang ở trạng thái Bản nháp hoặc Chờ phê duyệt.' });
+    }
+
+    const updatedRes = await client.query(
+      `UPDATE appointment_decisions
+       SET status = 'approved',
+           approver_name = COALESCE(NULLIF($2, ''), approver_name, signer_name),
+           approved_by = $3,
+           approved_at = CURRENT_TIMESTAMP,
+           updated_by = $3,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+       RETURNING *`,
+      [id, String(approverName || '').trim(), userRole]
+    );
+
+    const approvedRow = updatedRes.rows[0];
+    await writeMovementLog(client, {
+      movementId: id,
+      employeeId: existing.employee_id,
+      action: 'APPROVE',
+      actorRole: userRole,
+      note: 'Phê duyệt quyết định biến động nhân sự.',
+      oldStatus: existing.status,
+      newStatus: 'approved',
+    });
+
+    const effIso = new Date(approvedRow.effective_date).toISOString().slice(0, 10);
+    let message = `Đã phê duyệt quyết định. Hệ thống sẽ tự động cập nhật hồ sơ vào ngày hiệu lực (${effIso}).`;
+    if (effIso <= todayIsoDate()) {
+      await applyMovementToEmployee(client, approvedRow, userRole);
+      message = 'Đã phê duyệt và thực hiện cập nhật hồ sơ nhân viên thành công.';
+    }
+
+    await client.query('COMMIT');
+    const finalRes = await pool.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [id]);
+    return res.json({ success: true, decision: mapDecisionRow(finalRes.rows[0]), message });
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch {}
+    return res.status(500).json({ success: false, error: err.message });
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/appointments/:id/cancel', requireApprovePermission, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const { id } = req.params;
+    const { cancelReason = '' } = req.body || {};
+    const userRole = getUserRole(req);
+
+    await client.query('BEGIN');
+    const existingRes = await client.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [id]);
+    if (existingRes.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ success: false, error: 'Không tìm thấy quyết định.' });
+    }
+    const existing = existingRes.rows[0];
+    if (existing.status === 'executed') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, error: 'Quyết định đã thực hiện không thể hủy (chỉ có thể tạo quyết định mới hoặc Admin xóa nếu nhập nhầm).' });
+    }
+    if (existing.status === 'cancelled') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ success: false, error: 'Quyết định này đã bị hủy trước đó.' });
+    }
+
+    await client.query(
+      `UPDATE appointment_decisions
+       SET status = 'cancelled',
+           cancelled_by = $2,
+           cancelled_at = CURRENT_TIMESTAMP,
+           cancel_reason = $3,
+           updated_by = $2,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1`,
+      [id, userRole, String(cancelReason || '').trim()]
+    );
+
+    await writeMovementLog(client, {
+      movementId: id,
+      employeeId: existing.employee_id,
+      action: 'CANCEL',
+      actorRole: userRole,
+      note: cancelReason ? `Hủy quyết định: ${cancelReason}` : 'Hủy quyết định biến động.',
+      oldStatus: existing.status,
+      newStatus: 'cancelled',
+    });
+
+    await client.query('COMMIT');
+    const finalRes = await pool.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [id]);
+    return res.json({ success: true, decision: mapDecisionRow(finalRes.rows[0]), message: 'Đã hủy quyết định biến động.' });
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch {}
+    return res.status(500).json({ success: false, error: err.message });
+  } finally {
+    client.release();
+  }
+});
+
+// =============================================================================
+// 7. XÓA QUYẾT ĐỊNH (CHỈ ADMIN - TRANSACTION)
 // =============================================================================
 router.delete('/appointments/:id', requireDeletePermission, async (req, res) => {
   const client = await pool.connect();
   try {
     const { id } = req.params;
+    const userRole = getUserRole(req);
     await client.query('BEGIN');
 
     const existingRes = await client.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [id]);
@@ -1113,58 +1450,40 @@ router.delete('/appointments/:id', requireDeletePermission, async (req, res) => 
     }
     const dec = existingRes.rows[0];
 
-    if (dec.decision_type === 'bo_nhiem') {
-      // Nếu quyết định này đang là chức vụ hiện tại của nhân sự -> khôi phục chức vụ trước đó
-      if (dec.applied_to_employee && dec.status === 'effective') {
+    if (dec.applied_to_employee && dec.status === 'executed') {
+      if (dec.decision_type === 'mien_nhiem') {
+        await client.query(
+          `UPDATE employees
+           SET chuc_vu = $2, cong_viec = $2, updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [dec.employee_id, dec.previous_position || dec.position_title || '']
+        );
+        await client.query(`DELETE FROM employee_position_histories WHERE dismissal_decision_id = $1 AND movement_type = 'mien_nhiem'`, [id]);
+      } else {
         await client.query(
           `UPDATE employees
            SET chuc_vu = $2,
                cong_viec = $2,
                department = CASE WHEN $3 <> '' THEN $3 ELSE department END,
                phong_ban = CASE WHEN $3 <> '' THEN $3 ELSE phong_ban END,
+               don_vi = CASE WHEN $4 <> '' THEN $4 ELSE don_vi END,
                updated_at = CURRENT_TIMESTAMP
            WHERE id = $1`,
-          [dec.employee_id, dec.previous_position || '', dec.previous_department || '']
+          [dec.employee_id, dec.previous_position || '', dec.previous_department || '', dec.previous_branch || '']
         );
-      }
-      await client.query(`DELETE FROM employee_position_histories WHERE appointment_decision_id = $1`, [id]);
-    } else if (dec.decision_type === 'mien_nhiem') {
-      // Nếu quyết định miễn nhiệm này đã áp dụng, khôi phục lại trạng thái chức vụ trước khi miễn nhiệm
-      if (dec.applied_to_employee) {
-        const linkedHist = await client.query(
-          `SELECT id, appointment_decision_id, position_title
-           FROM employee_position_histories
-           WHERE dismissal_decision_id = $1
-           LIMIT 1`,
-          [id]
-        );
-        if (linkedHist.rowCount > 0) {
-          const lh = linkedHist.rows[0];
-          if (lh.appointment_decision_id) {
-            await client.query(
-              `UPDATE employee_position_histories
-               SET is_current = true, status = 'active', end_date = NULL,
-                   dismissal_decision_id = NULL, dismissal_number = '',
-                   updated_at = CURRENT_TIMESTAMP
-               WHERE id = $1`,
-              [lh.id]
-            );
-            await client.query(
-              `UPDATE appointment_decisions
-               SET status = 'effective', updated_at = CURRENT_TIMESTAMP
-               WHERE id = $1`,
-              [lh.appointment_decision_id]
-            );
-          } else {
-            await client.query(`DELETE FROM employee_position_histories WHERE id = $1`, [lh.id]);
-          }
-          await client.query(
-            `UPDATE employees SET chuc_vu = $2, cong_viec = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
-            [dec.employee_id, dec.position_title]
-          );
-        }
+        await client.query(`DELETE FROM employee_position_histories WHERE appointment_decision_id = $1`, [id]);
       }
     }
+
+    await writeMovementLog(client, {
+      movementId: id,
+      employeeId: dec.employee_id,
+      action: 'DELETE',
+      actorRole: userRole,
+      note: `Xóa quyết định biến động (${dec.decision_type}).`,
+      oldStatus: dec.status,
+      newStatus: 'deleted',
+    });
 
     await client.query(`DELETE FROM appointment_decisions WHERE id = $1`, [id]);
     await client.query('COMMIT');
@@ -1173,7 +1492,7 @@ router.delete('/appointments/:id', requireDeletePermission, async (req, res) => 
       removeAttachmentFile(dec.attachment_path);
     }
 
-    return res.json({ success: true, message: 'Đã xóa quyết định và đồng bộ lại dữ liệu nhân sự.' });
+    return res.json({ success: true, message: 'Đã xóa quyết định và đồng bộ lại hồ sơ nhân sự.' });
   } catch (err) {
     try {
       await client.query('ROLLBACK');
