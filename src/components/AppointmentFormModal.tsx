@@ -297,12 +297,8 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
         return;
       }
     }
-    if ((decisionType === 'thuyen_chuyen' || decisionType === 'dieu_dong') && !reason.trim()) {
-      setError(
-        decisionType === 'thuyen_chuyen'
-          ? 'Vui lòng nhập lý do thuyên chuyển.'
-          : 'Vui lòng nhập lý do điều động.'
-      );
+    if (decisionType === 'dieu_dong' && !reason.trim()) {
+      setError('Vui lòng nhập lý do điều động.');
       return;
     }
     if (!signDate || !effectiveDate) {
@@ -726,7 +722,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               {decisionType === 'thuyen_chuyen'
-                ? 'Lý do thuyên chuyển *'
+                ? 'Lý do thuyên chuyển'
                 : decisionType === 'mien_nhiem'
                   ? 'Lý do miễn nhiệm *'
                   : decisionType === 'dieu_dong'

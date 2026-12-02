@@ -20,6 +20,7 @@ import { Employee } from '../types';
 import { compressImageTo3x4DataUrl } from './EmployeeManagementView';
 import { VIETSUN_LOGO_BASE64 } from '../utils/vietsunLogoBase64';
 import { EMPLOYEE_TEMPLATE_EXCEL_BASE64 } from '../utils/employeeTemplateBase64';
+import { fileToBase64, rbacApi } from '../rbacApi';
 
 /**
  * Định nghĩa chỉ số các cột trong file Excel Danh Sách Cán Bộ Công Nhân Viên.
@@ -714,6 +715,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   onGoToPrintWithIds,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const selectedFileRef = useRef<File | null>(null);
   const workbookRef = useRef<XLSX.WorkBook | null>(null);
 
   const [fileName, setFileName] = useState<string>('');
@@ -1422,6 +1424,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
   };
 
   const processExcelFile = (file: File) => {
+    selectedFileRef.current = file;
     setIsParsingFile(true);
     setParseError(null);
     setImportResultBanner(null);
@@ -1553,6 +1556,9 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     if (selectedRows.length === 0) return;
 
     setIsSubmitting(true);
+    const startedAt = new Date().toISOString();
+    let importSucceeded = false;
+    let importErrorMsg = '';
     try {
       const importedIds = await onConfirmImport(
         selectedRows,
@@ -1567,6 +1573,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         },
         goToPrintAfter
       );
+      importSucceeded = true;
       if (goToPrintAfter) {
         handleReset();
         return;
@@ -1577,7 +1584,36 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         errorCount: stats.errorCount,
         importedIds,
       });
+    } catch (err) {
+      importErrorMsg = err instanceof Error ? err.message : 'Lỗi Import nhân viên';
+      throw err;
     } finally {
+      try {
+        const fileBase64 = selectedFileRef.current ? await fileToBase64(selectedFileRef.current) : '';
+        const details = evaluatedRows.slice(0, 500).map((r) => ({
+          rowNumber: r.rowNumber,
+          recordIdentifier: r.msnv || r.fullName || '',
+          status: (r.status === 'error' || !importSucceeded ? 'failed' : 'success') as 'success' | 'failed',
+          errorMessage: !importSucceeded ? importErrorMsg : r.errors.join('; '),
+        }));
+        await rbacApi.recordImportHistory({
+          moduleCode: 'employees',
+          moduleName: 'Quản lý nhân viên',
+          originalFileName: selectedFileRef.current?.name || fileName || 'employees_import.xlsx',
+          fileBase64,
+          fileMimeType: selectedFileRef.current?.type || '',
+          startedAt,
+          completedAt: new Date().toISOString(),
+          totalRows: stats.totalRows,
+          successRows: importSucceeded ? stats.validCount : 0,
+          failedRows: importSucceeded ? stats.errorCount : stats.totalRows,
+          status: !importSucceeded ? 'failed' : stats.errorCount > 0 ? 'partial' : 'success',
+          errorSummary: importErrorMsg,
+          details,
+        });
+      } catch (logErr) {
+        console.warn('Không thể ghi lịch sử Import tập trung:', logErr);
+      }
       setIsSubmitting(false);
     }
   };

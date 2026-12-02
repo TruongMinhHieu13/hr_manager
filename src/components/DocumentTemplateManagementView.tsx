@@ -272,7 +272,7 @@ export const DocumentTemplateManagementView: React.FC<DocumentTemplateManagement
       await onRefreshTemplates();
       setDeletingTemplate(null);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Lỗi khi xóa mẫu.');
+      setErrorMessage(err instanceof Error ? err.message : 'Lỗi khi xóa mẫu.');
     } finally {
       setIsDeleting(false);
     }

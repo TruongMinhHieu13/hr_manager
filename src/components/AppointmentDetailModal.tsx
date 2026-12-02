@@ -21,6 +21,7 @@ import {
 import { Document, Packer, Paragraph, TextRun, AlignmentType } from 'docx';
 import { AppSettings, AppointmentDecision, MovementLogItem, UserRole } from '../types';
 import { api } from '../api';
+import { NotificationModal } from './NotificationModal';
 
 interface AppointmentDetailModalProps {
   decision: AppointmentDecision | null;
@@ -94,6 +95,9 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
 }) => {
   const [exporting, setExporting] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [showCancelPrompt, setShowCancelPrompt] = useState(false);
+  const [cancelReasonInput, setCancelReasonInput] = useState('');
+  const [errorModalMessage, setErrorModalMessage] = useState<string | null>(null);
   const [logs, setLogs] = useState<MovementLogItem[]>([]);
 
   useEffect(() => {
@@ -110,7 +114,12 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
   const companyName = appSettings?.companyName || 'CÔNG TY CP ĐẦU TƯ MẶT TRỜI VIỆT';
   const companyBranch = appSettings?.companyBranch || 'VIETSUN ĐỒNG NAI';
 
-  const handleWorkflowAction = async (action: 'submit' | 'approve' | 'cancel') => {
+  const handleWorkflowAction = async (action: 'submit' | 'approve' | 'cancel', cancelReasonText?: string) => {
+    if (action === 'cancel' && cancelReasonText === undefined) {
+      setCancelReasonInput('');
+      setShowCancelPrompt(true);
+      return;
+    }
     try {
       setActionLoading(true);
       let res;
@@ -119,13 +128,12 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
       } else if (action === 'approve') {
         res = await api.approveAppointment(decision.id, decision.approverName || '', userRole);
       } else {
-        const cancelReason = window.prompt('Nhập lý do hủy quyết định (nếu có):') || '';
-        res = await api.cancelAppointment(decision.id, cancelReason, userRole);
+        res = await api.cancelAppointment(decision.id, cancelReasonText || '', userRole);
       }
       if (onActionSuccess) onActionSuccess(res.message);
       onClose();
     } catch (err: any) {
-      alert(err.message || 'Không thể thực hiện thao tác.');
+      setErrorModalMessage(err.message || 'Không thể thực hiện thao tác.');
     } finally {
       setActionLoading(false);
     }
@@ -554,6 +562,33 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
           </div>
         </div>
       </div>
+
+      <NotificationModal
+        isOpen={showCancelPrompt}
+        onClose={() => setShowCancelPrompt(false)}
+        type="warning"
+        title="Xác nhận hủy quyết định"
+        message={`Nhập lý do hủy quyết định của ${decision.fullName} (nếu có):`}
+        inputLabel="Lý do hủy"
+        inputPlaceholder="Nhập lý do hủy quyết định..."
+        inputValue={cancelReasonInput}
+        onInputChange={setCancelReasonInput}
+        confirmText="Xác nhận hủy QĐ"
+        cancelText="Đóng"
+        onConfirm={() => {
+          setShowCancelPrompt(false);
+          void handleWorkflowAction('cancel', cancelReasonInput);
+        }}
+      />
+
+      <NotificationModal
+        isOpen={Boolean(errorModalMessage)}
+        onClose={() => setErrorModalMessage(null)}
+        type="error"
+        title="Không thể thực hiện thao tác"
+        message={errorModalMessage || ''}
+        confirmText="Đóng"
+      />
     </div>
   );
 };

@@ -34,7 +34,28 @@ import {
   Briefcase,
   UserPlus,
   ClipboardList,
+  ShieldCheck,
+  KeyRound,
+  ListChecks,
+  Activity,
+  LogOut,
+  Lock,
+  Shirt,
+  Ruler,
+  SlidersHorizontal,
+  Layers,
+  ClipboardCheck,
+  BarChart3,
 } from 'lucide-react';
+import { useAuth } from './auth/AuthContext';
+import { LoginView } from './components/LoginView';
+import { RbacDashboardView } from './components/rbac/RbacDashboardView';
+import { RbacUsersView } from './components/rbac/RbacUsersView';
+import { RbacRolesView } from './components/rbac/RbacRolesView';
+import { RbacPermissionsView } from './components/rbac/RbacPermissionsView';
+import { ImportHistoryView } from './components/rbac/ImportHistoryView';
+import { RbacAuditLogsView } from './components/rbac/RbacAuditLogsView';
+import { RbacLoginLogsView } from './components/rbac/RbacLoginLogsView';
 import { api } from './api';
 import {
   ActiveTab,
@@ -76,6 +97,13 @@ import { ResignationManagementView } from './components/ResignationManagementVie
 import { AppointmentManagementView } from './components/AppointmentManagementView';
 import { OnboardingView } from './components/OnboardingView';
 import { TrainingPlanView } from './components/TrainingPlanView';
+import { UniformDashboardView } from './components/uniforms/UniformDashboardView';
+import { UniformItemsView } from './components/uniforms/UniformItemsView';
+import { UniformSizesView } from './components/uniforms/UniformSizesView';
+import { UniformNormsView } from './components/uniforms/UniformNormsView';
+import { UniformCampaignsView } from './components/uniforms/UniformCampaignsView';
+import { UniformTrackingView } from './components/uniforms/UniformTrackingView';
+import { UniformReportsView } from './components/uniforms/UniformReportsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { triggerBrowserCtrlP } from './utils/nativePrint';
 import { sortEmployeesNewestFirst, sortEmployeesByMsnv, isContractTerminated } from './utils/employeeUtils';
@@ -92,6 +120,15 @@ function generateSafeId(prefix: string): string {
 }
 
 export default function App() {
+  const {
+    user: authUser,
+    isAuthenticated,
+    isLoading: isAuthLoading,
+    logout,
+    canAccessMenu,
+    hasPermission,
+    isSuperAdmin,
+  } = useAuth();
   const [activeTab, setActiveTabState] = useState<ActiveTab>(() => getTabFromUrl());
 
   const setActiveTab = React.useCallback(
@@ -121,6 +158,30 @@ export default function App() {
           setIsAppointmentGroupOpen(true);
         } else if (['face_crop', 'designer', 'print', 'history'].includes(nextTab)) {
           setIsCardGroupOpen(true);
+        } else if (
+          [
+            'uniform_dashboard',
+            'uniform_items',
+            'uniform_sizes',
+            'uniform_norms',
+            'uniform_campaigns',
+            'uniform_tracking',
+            'uniform_reports',
+          ].includes(nextTab)
+        ) {
+          setIsUniformGroupOpen(true);
+        } else if (
+          [
+            'rbac_dashboard',
+            'rbac_users',
+            'rbac_roles',
+            'rbac_permissions',
+            'rbac_import_history',
+            'rbac_audit_logs',
+            'rbac_login_logs',
+          ].includes(nextTab)
+        ) {
+          setIsRbacGroupOpen(true);
         }
 
         const targetPath = getPathForTab(nextTab);
@@ -189,6 +250,8 @@ export default function App() {
   const [isCardGroupOpen, setIsCardGroupOpen] = useState(true);
   const [isContractGroupOpen, setIsContractGroupOpen] = useState(true);
   const [isAppointmentGroupOpen, setIsAppointmentGroupOpen] = useState(true);
+  const [isUniformGroupOpen, setIsUniformGroupOpen] = useState(true);
+  const [isRbacGroupOpen, setIsRbacGroupOpen] = useState(false);
   const [initialViewingEmployeeId, setInitialViewingEmployeeId] = useState<string | null>(null);
 
   // PostgreSQL synced state
@@ -295,8 +358,10 @@ export default function App() {
 
   useEffect(() => {
     document.title = 'VietSun Human Resources Management';
-    void loadWorkspaceData();
-  }, []);
+    if (isAuthenticated) {
+      void loadWorkspaceData();
+    }
+  }, [isAuthenticated]);
 
   const handleSeedSampleEmployees = async () => {
     try {
@@ -1130,6 +1195,72 @@ export default function App() {
     },
   ];
 
+  const rbacSubItems = [
+    { id: 'rbac_dashboard' as const, label: 'Dashboard phân quyền', icon: ShieldCheck },
+    { id: 'rbac_users' as const, label: 'Quản lý tài khoản', icon: Users },
+    { id: 'rbac_roles' as const, label: 'Nhóm quyền & Thiết lập', icon: KeyRound },
+    { id: 'rbac_permissions' as const, label: 'Danh mục quyền', icon: ListChecks },
+    { id: 'rbac_import_history' as const, label: 'Lịch sử Import file', icon: FileSpreadsheet },
+    { id: 'rbac_audit_logs' as const, label: 'Nhật ký hoạt động', icon: Activity },
+    { id: 'rbac_login_logs' as const, label: 'Lịch sử đăng nhập', icon: History },
+  ].filter((item) => canAccessMenu(item.id));
+
+  const isRbacGroupActive = [
+    'rbac_dashboard',
+    'rbac_users',
+    'rbac_roles',
+    'rbac_permissions',
+    'rbac_import_history',
+    'rbac_audit_logs',
+    'rbac_login_logs',
+  ].includes(activeTab);
+
+  const visibleContractSubItems = contractSubItems.filter((item) => canAccessMenu(item.id));
+  const visibleAppointmentSubItems = appointmentSubItems.filter((item) => canAccessMenu(item.id));
+  const visibleCardSubItems = cardSubItems.filter((item) => canAccessMenu(item.id));
+
+  const isUniformGroupActive = [
+    'uniform_dashboard',
+    'uniform_items',
+    'uniform_sizes',
+    'uniform_norms',
+    'uniform_campaigns',
+    'uniform_tracking',
+    'uniform_reports',
+  ].includes(activeTab);
+
+  const uniformSubItems = [
+    { id: 'uniform_dashboard' as const, label: 'Tổng quan', icon: LayoutDashboard },
+    { id: 'uniform_items' as const, label: 'Danh mục đồng phục', icon: Shirt },
+    { id: 'uniform_sizes' as const, label: 'Danh mục size', icon: Ruler },
+    { id: 'uniform_norms' as const, label: 'Định mức cấp phát', icon: SlidersHorizontal },
+    { id: 'uniform_campaigns' as const, label: 'Quản lý đợt cấp phát', icon: Layers },
+    { id: 'uniform_tracking' as const, label: 'Theo dõi cấp phát', icon: ClipboardCheck },
+    { id: 'uniform_reports' as const, label: 'Báo cáo tổng hợp', icon: BarChart3 },
+  ];
+  const visibleUniformSubItems = uniformSubItems.filter((item) => canAccessMenu(item.id));
+
+  const effectiveMenuForTab = (tab: ActiveTab): string => {
+    if (tab === 'appointments' || tab === 'dismissals') return 'personnel_movements';
+    if (tab === 'position_histories') return 'movement_histories';
+    return tab;
+  };
+  const isActiveTabAllowed = canAccessMenu(effectiveMenuForTab(activeTab));
+
+  if (isAuthLoading) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center">
+        <div className="bg-white border border-slate-200 rounded-2xl px-6 py-5 shadow-sm text-sm font-semibold text-slate-600">
+          Đang kiểm tra phiên đăng nhập VietSun HRM...
+        </div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <LoginView />;
+  }
+
   return (
     <div className="min-h-screen bg-slate-100 print:bg-white print:min-h-0 flex print:block">
       {/* Mobile Top Header (Chỉ hiện trên điện thoại / màn hình nhỏ) */}
@@ -1222,6 +1353,7 @@ export default function App() {
           {/* Danh sách các mục Menu */}
           <nav className="px-2.5 py-3 space-y-1.5 flex-1">
             {/* 1. Dashboard */}
+            {canAccessMenu('dashboard') && (
             <button
               type="button"
               onClick={() => {
@@ -1246,8 +1378,10 @@ export default function App() {
                 <span className="truncate flex-1 text-left font-medium">Dashboard</span>
               )}
             </button>
+            )}
 
             {/* 2. Quản lý nhân viên (Mục riêng) */}
+            {canAccessMenu('employees') && (
             <button
               type="button"
               onClick={() => {
@@ -1287,8 +1421,10 @@ export default function App() {
                 </>
               )}
             </button>
+            )}
 
             {/* 2.1. Kế hoạch hội nhập (Liên kết Hội nhập nhân sự) */}
+            {canAccessMenu('training_plans') && (
             <button
               type="button"
               onClick={() => {
@@ -1315,8 +1451,10 @@ export default function App() {
                 </span>
               )}
             </button>
+            )}
 
             {/* 2.2. Hội nhập nhân sự (Danh sách chờ hội nhập) */}
+            {canAccessMenu('onboarding') && (
             <button
               type="button"
               onClick={() => {
@@ -1367,9 +1505,10 @@ export default function App() {
                 </>
               )}
             </button>
+            )}
 
             {/* 3.1. Mục lớn: Hợp đồng (Bao gồm Hợp đồng thử việc HĐTV) */}
-            {!isSidebarCollapsed ? (
+            {visibleContractSubItems.length > 0 && (!isSidebarCollapsed ? (
               <div className="pt-2">
                 <button
                   type="button"
@@ -1408,7 +1547,7 @@ export default function App() {
                 {/* Các mục con bên trong Hợp đồng */}
                 {isContractGroupOpen && (
                   <div className="mt-1 ml-3.5 pl-3 border-l-2 border-slate-200 space-y-1 py-1">
-                    {contractSubItems.map((item) => {
+                    {visibleContractSubItems.map((item) => {
                       const Icon = item.icon;
                       const isActive = activeTab === item.id;
                       return (
@@ -1454,7 +1593,7 @@ export default function App() {
             ) : (
               /* Dạng thu nhỏ (Icon only) */
               <div className="pt-2 border-t border-slate-100 my-1 space-y-1">
-                {contractSubItems.map((item) => {
+                {visibleContractSubItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
                   return (
@@ -1477,10 +1616,10 @@ export default function App() {
                   );
                 })}
               </div>
-            )}
+            ))}
 
             {/* 3.2. Mục lớn: Quản lý biến động nhân sự */}
-            {!isSidebarCollapsed ? (
+            {visibleAppointmentSubItems.length > 0 && (!isSidebarCollapsed ? (
               <div className="pt-2">
                 <button
                   type="button"
@@ -1518,7 +1657,7 @@ export default function App() {
 
                 {isAppointmentGroupOpen && (
                   <div className="mt-1 ml-3.5 pl-3 border-l-2 border-slate-200 space-y-1 py-1">
-                    {appointmentSubItems.map((item) => {
+                    {visibleAppointmentSubItems.map((item) => {
                       const Icon = item.icon;
                       const isActive = activeTab === item.id;
                       return (
@@ -1552,7 +1691,7 @@ export default function App() {
               </div>
             ) : (
               <div className="pt-2 border-t border-slate-100 my-1 space-y-1">
-                {appointmentSubItems.map((item) => {
+                {visibleAppointmentSubItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
                   return (
@@ -1575,9 +1714,101 @@ export default function App() {
                   );
                 })}
               </div>
-            )}
+            ))}
+
+            {/* 3.2b. Mục lớn: Quản lý đồng phục */}
+            {visibleUniformSubItems.length > 0 && (!isSidebarCollapsed ? (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsUniformGroupOpen(!isUniformGroupOpen)}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-bold rounded-xl cursor-pointer transition-all ${
+                    isUniformGroupActive
+                      ? 'text-blue-900 bg-blue-50/80 border border-blue-200/60 shadow-2xs'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                  title="Quản lý đồng phục"
+                >
+                  <div className="flex items-center gap-2.5 truncate">
+                    <Shirt
+                      className={`w-4 h-4 shrink-0 ${
+                        isUniformGroupActive ? 'text-blue-700' : 'text-slate-500'
+                      }`}
+                    />
+                    <span className="truncate uppercase tracking-wide text-[11px]">
+                      Quản lý đồng phục
+                    </span>
+                  </div>
+                  {isUniformGroupOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                </button>
+
+                {isUniformGroupOpen && (
+                  <div className="mt-1 ml-3.5 pl-3 border-l-2 border-slate-200 space-y-1 py-1">
+                    {visibleUniformSubItems.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeTab === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab(item.id);
+                            setIsMobileMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-semibold rounded-lg cursor-pointer transition-all ${
+                            isActive
+                              ? 'bg-blue-700 text-white shadow-xs font-bold'
+                              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          }`}
+                          title={item.label}
+                        >
+                          <Icon
+                            className={`w-4 h-4 shrink-0 ${
+                              isActive ? 'text-white' : 'text-slate-500'
+                            }`}
+                          />
+                          <span className="truncate flex-1 text-left font-medium">
+                            {item.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="pt-2 border-t border-slate-100 my-1 space-y-1">
+                {visibleUniformSubItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setIsMobileMenuOpen(false);
+                      }}
+                      className={`w-full flex items-center justify-center py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
+                        isActive
+                          ? 'bg-blue-700 text-white shadow-xs font-bold'
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                      title={`Quản lý đồng phục: ${item.label}`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
 
             {/* 3.1. Hết hạn hợp đồng */}
+            {canAccessMenu('expiring_contracts') && (
             <button
               type="button"
               onClick={() => {
@@ -1617,8 +1848,10 @@ export default function App() {
                 </>
               )}
             </button>
+            )}
 
             {/* 3.3. Mục lớn: Danh sách nhân viên nghỉ việc */}
+            {canAccessMenu('resignation') && (
             <button
               type="button"
               onClick={() => {
@@ -1645,8 +1878,10 @@ export default function App() {
                 </span>
               )}
             </button>
+            )}
 
             {/* 4. Quản lý mẫu văn bản & hợp đồng */}
+            {canAccessMenu('document_templates') && (
             <button
               type="button"
               onClick={() => {
@@ -1686,9 +1921,10 @@ export default function App() {
                 </>
               )}
             </button>
+            )}
 
             {/* 3. Mục lớn: Quản Lý & In Thẻ NV */}
-            {!isSidebarCollapsed ? (
+            {visibleCardSubItems.length > 0 && (!isSidebarCollapsed ? (
               <div className="pt-2">
                 <button
                   type="button"
@@ -1727,7 +1963,7 @@ export default function App() {
                 {/* Các mục con bên trong Quản Lý & In Thẻ NV */}
                 {isCardGroupOpen && (
                   <div className="mt-1 ml-3.5 pl-3 border-l-2 border-slate-200 space-y-1 py-1">
-                    {cardSubItems.map((item) => {
+                    {visibleCardSubItems.map((item) => {
                       const Icon = item.icon;
                       const isActive = activeTab === item.id;
                       return (
@@ -1773,7 +2009,7 @@ export default function App() {
             ) : (
               /* Dạng thu nhỏ (Icon only) */
               <div className="pt-2 border-t border-slate-100 my-1 space-y-1">
-                {cardSubItems.map((item) => {
+                {visibleCardSubItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
                   return (
@@ -1796,9 +2032,10 @@ export default function App() {
                   );
                 })}
               </div>
-            )}
+            ))}
 
             {/* 3.2. Sinh nhật nhân sự */}
+            {canAccessMenu('birthdays') && (
             <button
               type="button"
               onClick={() => {
@@ -1838,8 +2075,10 @@ export default function App() {
                 </>
               )}
             </button>
+            )}
 
             {/* 3. Quản lý phòng ban & bộ phận (Trang trực tiếp) */}
+            {canAccessMenu('departments') && (
             <button
               type="button"
               onClick={() => {
@@ -1866,39 +2105,164 @@ export default function App() {
                 </span>
               )}
             </button>
+            )}
 
             {/* 4. Cài đặt hệ thống */}
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('settings');
-                  setIsMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
-                  isSidebarCollapsed ? 'justify-center px-0' : ''
-                } ${
-                  activeTab === 'settings'
-                    ? 'bg-blue-700 text-white shadow-xs font-bold'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-                title="Cài đặt hệ thống"
-              >
-                <Settings
-                  className={`w-4 h-4 shrink-0 ${
-                    activeTab === 'settings' ? 'text-white' : 'text-slate-500'
+            {canAccessMenu('settings') && (
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('settings');
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
+                    isSidebarCollapsed ? 'justify-center px-0' : ''
+                  } ${
+                    activeTab === 'settings'
+                      ? 'bg-blue-700 text-white shadow-xs font-bold'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                   }`}
-                />
-                {!isSidebarCollapsed && (
-                  <span className="truncate flex-1 text-left font-medium">Cài đặt hệ thống</span>
-                )}
-              </button>
-            </div>
+                  title="Cài đặt hệ thống"
+                >
+                  <Settings
+                    className={`w-4 h-4 shrink-0 ${
+                      activeTab === 'settings' ? 'text-white' : 'text-slate-500'
+                    }`}
+                  />
+                  {!isSidebarCollapsed && (
+                    <span className="truncate flex-1 text-left font-medium">Cài đặt hệ thống</span>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* 5. Quản trị phân quyền & Lịch sử Import */}
+            {rbacSubItems.length > 0 && (
+              !isSidebarCollapsed ? (
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsRbacGroupOpen(!isRbacGroupOpen)}
+                    className={`w-full flex items-center justify-between px-3 py-2.5 text-xs font-bold rounded-xl cursor-pointer transition-all ${
+                      isRbacGroupActive
+                        ? 'text-blue-900 bg-blue-50/80 border border-blue-200/60 shadow-2xs'
+                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                    title="Quản trị phân quyền"
+                  >
+                    <div className="flex items-center gap-2.5 truncate">
+                      <ShieldCheck
+                        className={`w-4 h-4 shrink-0 ${
+                          isRbacGroupActive ? 'text-blue-700' : 'text-slate-500'
+                        }`}
+                      />
+                      <span className="truncate uppercase tracking-wide text-[11px]">
+                        Quản trị phân quyền
+                      </span>
+                    </div>
+                    {isRbacGroupOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                    )}
+                  </button>
+
+                  {isRbacGroupOpen && (
+                    <div className="mt-1 ml-3.5 pl-3 border-l-2 border-slate-200 space-y-1 py-1">
+                      {rbacSubItems.map((item) => {
+                        const Icon = item.icon;
+                        const isActive = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveTab(item.id);
+                              setIsMobileMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-2.5 px-2.5 py-2 text-xs font-semibold rounded-lg cursor-pointer transition-all ${
+                              isActive
+                                ? 'bg-blue-700 text-white shadow-xs font-bold'
+                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                            title={item.label}
+                          >
+                            <Icon
+                              className={`w-4 h-4 shrink-0 ${
+                                isActive ? 'text-white' : 'text-slate-500'
+                              }`}
+                            />
+                            <span className="truncate flex-1 text-left font-medium">
+                              {item.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="pt-2 border-t border-slate-100 my-1 space-y-1">
+                  {rbacSubItems.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setActiveTab(item.id);
+                          setIsMobileMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-center py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
+                          isActive
+                            ? 'bg-blue-700 text-white shadow-xs font-bold'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                        title={`Quản trị phân quyền: ${item.label}`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+              )
+            )}
           </nav>
         </div>
 
-        {/* Trạng thái kết nối PostgreSQL phía dưới cùng */}
-        <div className="p-3 border-t border-slate-100 shrink-0">
+        {/* Thông tin tài khoản đăng nhập & PostgreSQL phía dưới cùng */}
+        <div className="p-3 border-t border-slate-100 shrink-0 space-y-2">
+          {!isSidebarCollapsed ? (
+            <div className="bg-blue-50/60 border border-blue-200/70 rounded-xl p-2.5 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-slate-900 truncate">
+                  {authUser?.fullName || authUser?.username}
+                </div>
+                <div className="text-[10px] text-blue-700 font-semibold truncate">
+                  {isSuperAdmin ? 'ADMIN CHÍNH' : authUser?.roles?.map((r) => r.name).join(', ') || 'Chưa gán quyền'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                title="Đăng xuất"
+                className="p-1.5 rounded-lg text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer shrink-0"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void logout()}
+              title={`Đăng xuất (${authUser?.username})`}
+              className="w-full flex justify-center py-2 rounded-xl text-slate-500 hover:text-rose-700 hover:bg-rose-50 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          )}
           {!isSidebarCollapsed ? (
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 flex items-center gap-2.5">
               <div className="relative flex h-2.5 w-2.5 shrink-0">
@@ -1932,6 +2296,18 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col min-h-screen print:min-h-0 print:block pt-14 md:pt-0">
         <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 print:p-0 print:m-0 print:max-w-none">
           <ErrorBoundary>
+            {!isActiveTabAllowed ? (
+              <div className="bg-white border border-rose-200 rounded-2xl p-8 max-w-lg mx-auto mt-10 text-center space-y-3 shadow-xs">
+                <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <h2 className="text-base font-bold text-slate-900">Không có quyền truy cập (403)</h2>
+                <p className="text-xs text-slate-500">
+                  Tài khoản của bạn chưa được cấp quyền truy cập chức năng này. Vui lòng liên hệ quản trị viên hệ thống.
+                </p>
+              </div>
+            ) : (
+            <>
             {activeTab === 'dashboard' && (
           <DashboardView
             employees={employees}
@@ -2005,6 +2381,34 @@ export default function App() {
               void loadWorkspaceData();
             }}
           />
+        )}
+
+        {activeTab === 'uniform_dashboard' && (
+          <UniformDashboardView onNavigateTab={(tab) => setActiveTab(tab)} />
+        )}
+        {activeTab === 'uniform_items' && <UniformItemsView />}
+        {activeTab === 'uniform_sizes' && (
+          <UniformSizesView employees={employees} departments={departments} />
+        )}
+        {activeTab === 'uniform_norms' && (
+          <UniformNormsView
+            divisions={divisions}
+            departments={departments}
+            subDepartments={subDepartments}
+          />
+        )}
+        {activeTab === 'uniform_campaigns' && (
+          <UniformCampaignsView
+            employees={employees}
+            departments={departments}
+            subDepartments={subDepartments}
+          />
+        )}
+        {activeTab === 'uniform_tracking' && (
+          <UniformTrackingView employees={employees} departments={departments} />
+        )}
+        {activeTab === 'uniform_reports' && (
+          <UniformReportsView departments={departments} />
         )}
 
         {activeTab === 'departments' && (
@@ -2194,6 +2598,20 @@ export default function App() {
             onSaveSettings={handleSaveSettings}
           />
         )}
+
+        {activeTab === 'rbac_dashboard' && (
+          <RbacDashboardView onNavigate={setActiveTab} />
+        )}
+        {activeTab === 'rbac_users' && (
+          <RbacUsersView employees={employees} />
+        )}
+        {activeTab === 'rbac_roles' && <RbacRolesView />}
+        {activeTab === 'rbac_permissions' && <RbacPermissionsView />}
+        {activeTab === 'rbac_import_history' && <ImportHistoryView />}
+        {activeTab === 'rbac_audit_logs' && <RbacAuditLogsView />}
+        {activeTab === 'rbac_login_logs' && <RbacLoginLogsView />}
+            </>
+            )}
           </ErrorBoundary>
       </main>
       </div>

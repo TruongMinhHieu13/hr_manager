@@ -27,6 +27,7 @@ import {
   TrainingPlanSummary,
   UserRole,
 } from '../types';
+import { NotificationModal } from './NotificationModal';
 
 interface TrainingPlanViewProps {
   divisions?: Division[];
@@ -125,6 +126,14 @@ export const TrainingPlanView: React.FC<TrainingPlanViewProps> = ({
   const [deployDeptId, setDeployDeptId] = useState('');
   const [deploying, setDeploying] = useState(false);
   const [deployError, setDeployError] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmText?: string;
+    type?: 'warning' | 'error' | 'info' | 'success';
+    onConfirm: () => void;
+  }>({ isOpen: false, title: '', message: '', onConfirm: () => {} });
 
   const canManage = userRole === 'admin' || userRole === 'hr';
 
@@ -259,22 +268,25 @@ export const TrainingPlanView: React.FC<TrainingPlanViewProps> = ({
     }
   };
 
-  const handleDeletePlan = async (plan: TrainingPlan) => {
+  const handleDeletePlan = (plan: TrainingPlan) => {
     if (!canManage) return;
-    if (
-      !window.confirm(
-        `Xóa kế hoạch hội nhập "${plan.name}"? Các ứng viên Hội nhập liên kết sẽ được gỡ khỏi kế hoạch này (không bị xóa hồ sơ).`
-      )
-    ) {
-      return;
-    }
-    try {
-      await api.deleteTrainingPlan(plan.id, userRole);
-      showToast('success', `Đã xóa kế hoạch "${plan.name}".`);
-      fetchPlans();
-    } catch (err: any) {
-      showToast('error', err?.message || 'Lỗi xóa kế hoạch.');
-    }
+    setConfirmDialog({
+      isOpen: true,
+      type: 'error',
+      title: 'Xác nhận xóa kế hoạch hội nhập',
+      message: `Xóa kế hoạch hội nhập "${plan.name}"? Các ứng viên Hội nhập liên kết sẽ được gỡ khỏi kế hoạch này (không bị xóa hồ sơ).`,
+      confirmText: 'Xóa kế hoạch',
+      onConfirm: async () => {
+        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        try {
+          await api.deleteTrainingPlan(plan.id, userRole);
+          showToast('success', `Đã xóa kế hoạch "${plan.name}".`);
+          fetchPlans();
+        } catch (err: any) {
+          showToast('error', err?.message || 'Lỗi xóa kế hoạch.');
+        }
+      },
+    });
   };
 
   const openDetailModal = async (planId: string) => {
@@ -331,19 +343,27 @@ export const TrainingPlanView: React.FC<TrainingPlanViewProps> = ({
     }
   };
 
-  const handleRemoveCandidate = async (candidateId: string, fullName: string) => {
+  const handleRemoveCandidate = (candidateId: string, fullName: string) => {
     if (!detailPlan || !canManage) return;
-    if (!window.confirm(`Loại bỏ ứng viên "${fullName}" khỏi kế hoạch "${detailPlan.name}"?`)) {
-      return;
-    }
-    try {
-      await api.removeCandidateFromTrainingPlan(detailPlan.id, candidateId, userRole);
-      showToast('success', `Đã loại bỏ ${fullName} khỏi kế hoạch.`);
-      await openDetailModal(detailPlan.id);
-      fetchPlans();
-    } catch (err: any) {
-      showToast('error', err?.message || 'Lỗi loại bỏ ứng viên.');
-    }
+    const planSnapshot = detailPlan;
+    setConfirmDialog({
+      isOpen: true,
+      type: 'warning',
+      title: 'Loại bỏ ứng viên khỏi kế hoạch',
+      message: `Bạn có chắc chắn muốn loại bỏ ứng viên "${fullName}" khỏi kế hoạch "${planSnapshot.name}"?`,
+      confirmText: 'Loại bỏ',
+      onConfirm: async () => {
+        setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+        try {
+          await api.removeCandidateFromTrainingPlan(planSnapshot.id, candidateId, userRole);
+          showToast('success', `Đã loại bỏ ${fullName} khỏi kế hoạch.`);
+          await openDetailModal(planSnapshot.id);
+          fetchPlans();
+        } catch (err: any) {
+          showToast('error', err?.message || 'Lỗi loại bỏ ứng viên.');
+        }
+      },
+    });
   };
 
   const openDeployModalDirectly = (plan: TrainingPlan) => {
@@ -1384,6 +1404,17 @@ export const TrainingPlanView: React.FC<TrainingPlanViewProps> = ({
           </div>
         </div>
       )}
+
+      <NotificationModal
+        isOpen={confirmDialog.isOpen}
+        onClose={() => setConfirmDialog((prev) => ({ ...prev, isOpen: false }))}
+        type={confirmDialog.type || 'warning'}
+        title={confirmDialog.title}
+        message={confirmDialog.message}
+        confirmText={confirmDialog.confirmText || 'Xác nhận'}
+        cancelText="Hủy bỏ"
+        onConfirm={confirmDialog.onConfirm}
+      />
     </div>
   );
 };

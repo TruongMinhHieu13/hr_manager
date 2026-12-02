@@ -146,7 +146,7 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
 
   const handleOpenDocGenerator = (targetList: Employee[]) => {
     if (targetList.length === 0) {
-      alert('Vui lòng chọn ít nhất một nhân viên để tạo hợp đồng.');
+      showToast('Vui lòng chọn ít nhất một nhân viên để tạo hợp đồng.', 'error');
       return;
     }
     setGeneratorTargetEmployees(targetList);

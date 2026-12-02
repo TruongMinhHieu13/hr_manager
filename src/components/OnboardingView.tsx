@@ -34,6 +34,7 @@ import { OnboardingFormModal } from './OnboardingFormModal';
 import { OnboardingCallModal } from './OnboardingCallModal';
 import { OnboardingDetailModal } from './OnboardingDetailModal';
 import { OnboardingConvertModal } from './OnboardingConvertModal';
+import { NotificationModal } from './NotificationModal';
 
 interface OnboardingViewProps {
   divisions: Division[];
@@ -127,6 +128,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
   const [convertCandidate, setConvertCandidate] = useState<OnboardingCandidate | null>(null);
   const [scheduleCandidate, setScheduleCandidate] = useState<OnboardingCandidate | null>(null);
   const [scheduleDateInput, setScheduleDateInput] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<OnboardingCandidate | null>(null);
 
   const canManage = userRole === 'admin' || userRole === 'hr';
   const todayISO = getTodayISO();
@@ -173,14 +175,18 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
     return () => clearTimeout(timer);
   }, [fetchData]);
 
-  const handleDelete = async (c: OnboardingCandidate) => {
+  const handleDelete = (c: OnboardingCandidate) => {
     if (!canManage) return;
-    if (!window.confirm(`Bạn có chắc muốn xóa hồ sơ chờ hội nhập của "${c.fullName}" (CCCD: ${c.cccd})?`)) {
-      return;
-    }
+    setDeleteTarget(c);
+  };
+
+  const confirmDeleteCandidate = async () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setDeleteTarget(null);
     try {
-      await api.deleteOnboardingCandidate(c.id, userRole);
-      showToast('success', `Đã xóa hồ sơ của ${c.fullName}.`);
+      await api.deleteOnboardingCandidate(target.id, userRole);
+      showToast('success', `Đã xóa hồ sơ của ${target.fullName}.`);
       fetchData();
     } catch (err: any) {
       showToast('error', err?.message || 'Không thể xóa hồ sơ.');
@@ -311,7 +317,7 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
       )}
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div
           onClick={() => setScheduleFilter('')}
           className="bg-white rounded-xl border border-slate-200 p-3.5 cursor-pointer hover:border-blue-300 transition-colors"
@@ -339,13 +345,6 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
         >
           <span className="text-[11px] font-semibold text-orange-700">Thiếu giấy tờ</span>
           <div className="text-2xl font-extrabold text-orange-600 mt-1">{summary.missingDocsCount}</div>
-        </div>
-        <div
-          onClick={() => setStatusFilter((p) => (p === 'Đã nhận việc' ? '' : 'Đã nhận việc'))}
-          className="bg-white rounded-xl border border-emerald-200 p-3.5 cursor-pointer hover:border-emerald-400 transition-colors col-span-2 sm:col-span-1"
-        >
-          <span className="text-[11px] font-semibold text-emerald-700">Đã tiếp nhận chính thức</span>
-          <div className="text-2xl font-extrabold text-emerald-600 mt-1">{summary.convertedCount}</div>
         </div>
       </div>
 
@@ -815,6 +814,21 @@ export const OnboardingView: React.FC<OnboardingViewProps> = ({
           onEmployeeConverted?.(res.employee);
         }}
         userRole={userRole}
+      />
+
+      <NotificationModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        type="error"
+        title="Xác nhận xóa hồ sơ ứng viên"
+        message={
+          deleteTarget
+            ? `Bạn có chắc chắn muốn xóa hồ sơ chờ hội nhập của "${deleteTarget.fullName}" (CCCD: ${deleteTarget.cccd})?`
+            : ''
+        }
+        confirmText="Xóa hồ sơ"
+        cancelText="Hủy bỏ"
+        onConfirm={confirmDeleteCandidate}
       />
     </div>
   );

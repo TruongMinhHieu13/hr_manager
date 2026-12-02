@@ -29,6 +29,7 @@ import {
   FilePlus2,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { exportStyledExcelTable } from '../utils/excelExport';
 import { ContractRecord, Employee } from '../types';
 import { api } from '../api';
 import { DocumentGeneratorModal } from './DocumentGeneratorModal';
@@ -760,7 +761,7 @@ export const CreatedContractsView: React.FC<CreatedContractsViewProps> = ({
     }
   };
 
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     const source =
       selectedIds.size > 0
         ? filteredContracts.filter((c) => selectedIds.has(c.id))
@@ -776,33 +777,58 @@ export const CreatedContractsView: React.FC<CreatedContractsViewProps> = ({
       return;
     }
 
-    const rows = source.map((c, idx) => ({
-      STT: idx + 1,
-      'Số hợp đồng': c.contractNumber || '',
-      MSNV: c.msnv || '',
-      'Họ và tên': c.fullName || '',
-      'Phòng ban': c.department || '',
-      'Chức vụ': c.position || '',
-      'Mã loại HĐ': c.contractType || '',
-      'Tên loại HĐ': c.contractTypeName || '',
-      'Thời hạn': c.duration || '',
-      'Từ ngày': c.startDate || '',
-      'Đến ngày': c.endDate || '',
-      'Ngày ký': c.signDate || '',
-      'Lương chính thức': c.salary || '',
-      'Lương thử việc': c.probationSalary || '',
-      'Bậc lương': c.bacLuong || '',
-      'Ngạch lương': c.ngachLuong || '',
-      'Trạng thái': c.status || '',
-      'Ghi chú': c.note || '',
-      'Ngày tạo': formatCreatedAt(c.createdAt),
-    }));
+    const columns = [
+      { header: 'STT', width: 7, align: 'center' as const },
+      { header: 'Số hợp đồng', width: 15, align: 'center' as const },
+      { header: 'MSNV', width: 12, align: 'center' as const },
+      { header: 'Họ và tên', width: 25, align: 'left' as const },
+      { header: 'Phòng ban', width: 24, align: 'left' as const },
+      { header: 'Chức vụ', width: 20, align: 'left' as const },
+      { header: 'Mã loại HĐ', width: 14, align: 'center' as const },
+      { header: 'Tên loại HĐ', width: 28, align: 'left' as const },
+      { header: 'Thời hạn', width: 14, align: 'center' as const },
+      { header: 'Từ ngày', width: 14, align: 'center' as const },
+      { header: 'Đến ngày', width: 14, align: 'center' as const },
+      { header: 'Ngày ký', width: 14, align: 'center' as const },
+      { header: 'Lương chính thức', width: 18, align: 'right' as const },
+      { header: 'Lương thử việc', width: 18, align: 'right' as const },
+      { header: 'Bậc lương', width: 14, align: 'center' as const },
+      { header: 'Ngạch lương', width: 16, align: 'center' as const },
+      { header: 'Trạng thái', width: 14, align: 'center' as const },
+      { header: 'Ghi chú', width: 26, align: 'left' as const },
+      { header: 'Ngày tạo', width: 18, align: 'center' as const },
+    ];
 
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'HopDongDaTao');
+    const rows = source.map((c, idx) => [
+      idx + 1,
+      c.contractNumber || '',
+      c.msnv || '',
+      c.fullName || '',
+      c.department || '',
+      c.position || '',
+      c.contractType || '',
+      c.contractTypeName || '',
+      c.duration || '',
+      c.startDate || '',
+      c.endDate || '',
+      c.signDate || '',
+      c.salary || '',
+      c.probationSalary || '',
+      c.bacLuong || '',
+      c.ngachLuong || '',
+      c.status || '',
+      c.note || '',
+      formatCreatedAt(c.createdAt),
+    ]);
+
     const dateTag = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(wb, `Danh_Sach_Hop_Dong_Da_Tao_${dateTag}.xlsx`);
+    await exportStyledExcelTable({
+      sheetName: 'HopDongDaTao',
+      title: 'DANH SÁCH HỢP ĐỒNG ĐÃ TẠO',
+      fileName: `Danh_Sach_Hop_Dong_Da_Tao_${dateTag}.xlsx`,
+      columns,
+      rows,
+    });
   };
 
   return (

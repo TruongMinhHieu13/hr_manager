@@ -179,8 +179,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       percentage: totalEmployees > 0 ? (data.count / totalEmployees) * 100 : 0,
     }));
 
-    // Sắp xếp phòng ban đông nhân sự nhất lên đầu
-    list.sort((a, b) => b.count - a.count);
+    // Sắp xếp phòng ban theo tên bộ phận (A-Z, hỗ trợ tiếng Việt và số tự nhiên)
+    list.sort((a, b) => a.name.localeCompare(b.name, 'vi', { numeric: true, sensitivity: 'base' }));
     return list;
   }, [activeEmployees, totalEmployees]);
 
@@ -194,7 +194,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return list;
   }, [deptStats, deptSearchTerm]);
 
-  const maxDeptCount = deptStats[0]?.count || 1;
+  const maxDeptCount = useMemo(
+    () => deptStats.reduce((max, d) => Math.max(max, d.count), 1),
+    [deptStats]
+  );
 
   // Tính toán thang đo trục số cho biểu đồ (Scale & Ticks)
   const chartMaxCount = useMemo(() => {

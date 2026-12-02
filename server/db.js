@@ -2,6 +2,8 @@ import pg from 'pg';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { initUniformTables } from './uniformDb.js';
+import { initRbacTablesAndSeed } from './rbacDb.js';
 
 dotenv.config();
 
@@ -1174,8 +1176,11 @@ export async function initTables() {
       `);
     }
 
+    await initUniformTables(client);
+
     await client.query('COMMIT');
     console.log('[PostgreSQL] Khởi tạo các bảng cơ sở dữ liệu thành công.');
+    await initRbacTablesAndSeed();
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('[PostgreSQL] Lỗi khi tạo bảng:', err);

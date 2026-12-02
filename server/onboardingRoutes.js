@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { pool } from './db.js';
 import { cleanVietnameseDiacritics } from './routes.js';
+import { hasPermission, requirePermission } from './rbacMiddleware.js';
 
 const router = express.Router();
 const WORKSPACE_ID = 'workspace_vietsun_dong_nai_v1';
@@ -31,26 +32,16 @@ const ALLOWED_CALL_RESULTS = [
   'Kết quả khác',
 ];
 
-function getUserRole(req) {
-  const raw = (req.headers['x-user-role'] || 'admin').toString().trim().toLowerCase();
-  if (['admin', 'hr', 'user', 'manager'].includes(raw)) return raw;
-  return 'user';
-}
-
 function getActorName(req, bodyActor) {
+  if (req.user?.fullName) return req.user.fullName;
+  if (req.user?.username) return req.user.username;
   const fromBody = (bodyActor || '').toString().trim();
   if (fromBody) return fromBody;
-  const fromHeader = (req.headers['x-user-name'] || '').toString().trim();
-  if (fromHeader) return fromHeader;
-  const role = getUserRole(req);
-  if (role === 'admin') return 'Admin HR';
-  if (role === 'hr') return 'Nhân sự (HR)';
   return 'Người dùng';
 }
 
 function requireHrOrAdmin(req, res, next) {
-  const role = getUserRole(req);
-  if (!['admin', 'hr', 'manager'].includes(role)) {
+  if (!hasPermission(req.user, ['onboarding.create', 'onboarding.update', 'onboarding.delete', 'onboarding.manage'])) {
     return res.status(403).json({
       success: false,
       error: 'Bạn không có quyền thực hiện thao tác quản lý hồ sơ hội nhập.',
@@ -298,7 +289,7 @@ router.get('/onboarding/check-cccd/:cccd', async (req, res) => {
 // =============================================================================
 // 3. DANH SÁCH CHỜ HỘI NHẬP + BỘ LỌC + THỐNG KÊ NHẮC LỊCH
 // =============================================================================
-router.get('/onboarding/candidates', async (req, res) => {
+router.get('/onboarding/candidates', requirePermission('onboarding.view'), async (req, res) => {
   try {
     const {
       search = '',
@@ -501,7 +492,7 @@ router.get('/onboarding/candidates', async (req, res) => {
 // =============================================================================
 // 4. CHI TIẾT HỒ SƠ ỨNG VIÊN (BAO GỒM GIẤY TỜ, LỊCH SỬ GỌI, LỊCH SỬ TRẠNG THÁI)
 // =============================================================================
-router.get('/onboarding/candidates/:id', async (req, res) => {
+router.get('/onboarding/candidates/:id', requirePermission('onboarding.view'), async (req, res) => {
   try {
     const { id } = req.params;
     const candRes = await pool.query(
@@ -907,7 +898,7 @@ router.put('/onboarding/candidates/:id', requireHrOrAdmin, async (req, res) => {
 // =============================================================================
 // 7. XÓA HỒ SƠ CHỜ HỘI NHẬP
 // =============================================================================
-router.delete('/onboarding/candidates/:id', requireHrOrAdmin, async (req, res) => {
+router.delete('/onboarding/candidates/:id', requirePermission('onboarding.delete'), async (req, res) => {
   try {
     const { id } = req.params;
     const existingRes = await pool.query(
@@ -1398,7 +1389,7 @@ router.get('/onboarding/headcount-summary', async (req, res) => {
 // =============================================================================
 // 13. TIẾP NHẬN NHÂN SỰ: CHUYỂN ỨNG VIÊN THÀNH NHÂN VIÊN CHÍNH THỨC (TRANSACTION)
 // =============================================================================
-router.post('/onboarding/candidates/:id/convert', requireHrOrAdmin, async (req, res) => {
+router.post('/onboarding/candidates/:id/convert', requirePermission('onboarding.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     const { id } = req.params;

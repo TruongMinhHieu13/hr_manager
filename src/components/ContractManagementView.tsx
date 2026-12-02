@@ -37,12 +37,15 @@ import {
 } from 'lucide-react';
 import { Division, Department, SubDepartment, Employee, ContractRecord } from '../types';
 import { api } from '../api';
+import { useAuth } from '../auth/AuthContext';
+import { ModuleImportHistoryModal } from './rbac/ModuleImportHistoryModal';
 import { DocumentGeneratorModal } from './DocumentGeneratorModal';
 import { TerminateContractModal } from './TerminateContractModal';
 import { ContractSalaryImportModal } from './ContractSalaryImportModal';
 import { ContractHistoryModal } from './ContractHistoryModal';
 import { RenewContractModal } from './RenewContractModal';
 import { NotificationModal, NotificationStat } from './NotificationModal';
+import { exportStyledExcelTable } from '../utils/excelExport';
 import { ErrorBoundary } from './ErrorBoundary';
 import { isContractTerminated } from '../utils/employeeUtils';
 
@@ -186,6 +189,11 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
   const [renewingEmployee, setRenewingEmployee] = useState<Employee | null>(null);
 
   // Modal Import Excel Lương / Bậc / Ngạch
+  const { hasPermission } = useAuth();
+  const canImportContract = hasPermission('contract.import');
+  const canExportContract = hasPermission('contract.export');
+  const [isContractImportHistoryOpen, setIsContractImportHistoryOpen] = useState(false);
+
   const [isImportSalaryModalOpen, setIsImportSalaryModalOpen] = useState(false);
 
   // Dialog thông báo chuyên nghiệp thay cho alert()
@@ -380,13 +388,13 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     });
 
     return [...filtered].sort((a, b) => {
-      const isLegacyA = a.id.startsWith('emp_ctr_') ? 1 : 0;
-      const isLegacyB = b.id.startsWith('emp_ctr_') ? 1 : 0;
-      if (isLegacyA !== isLegacyB) return isLegacyA - isLegacyB;
-
       const createdA = parseDateTimestamp(a.createdAt || a.updatedAt);
       const createdB = parseDateTimestamp(b.createdAt || b.updatedAt);
       if (createdB !== createdA) return createdB - createdA;
+
+      const isLegacyA = a.id.startsWith('emp_ctr_') ? 1 : 0;
+      const isLegacyB = b.id.startsWith('emp_ctr_') ? 1 : 0;
+      if (isLegacyA !== isLegacyB) return isLegacyA - isLegacyB;
 
       const signDateA = parseDateTimestamp(a.signDate);
       const signDateB = parseDateTimestamp(b.signDate);
@@ -598,7 +606,13 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
         return next;
       });
     } catch (err) {
-      alert(err instanceof Error ? err.message : (isTraining ? 'Lỗi cập nhật lương đào tạo' : 'Lỗi cập nhật lương thử việc'));
+      setNotification({
+        isOpen: true,
+        type: 'error',
+        title: isTraining ? 'Lỗi cập nhật lương đào tạo' : 'Lỗi cập nhật lương thử việc',
+        message: err instanceof Error ? err.message : (isTraining ? 'Lỗi cập nhật lương đào tạo' : 'Lỗi cập nhật lương thử việc'),
+        confirmText: 'Đóng',
+      });
     } finally {
       setSavingSalaryIds((prev) => {
         const next = new Set(prev);
@@ -680,7 +694,13 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
       await loadContracts();
       setEditingContract(null);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Lỗi cập nhật Lương, Bậc, Ngạch');
+      setNotification({
+        isOpen: true,
+        type: 'error',
+        title: 'Lỗi cập nhật Lương, Bậc, Ngạch',
+        message: err instanceof Error ? err.message : 'Lỗi cập nhật Lương, Bậc, Ngạch',
+        confirmText: 'Đóng',
+      });
     } finally {
       setIsSavingSalaryModal(false);
     }
@@ -805,7 +825,13 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
         confirmText: 'Đã hiểu',
       });
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Lỗi cập nhật trạng thái ký');
+      setNotification({
+        isOpen: true,
+        type: 'error',
+        title: 'Lỗi cập nhật trạng thái ký',
+        message: err instanceof Error ? err.message : 'Lỗi cập nhật trạng thái ký',
+        confirmText: 'Đóng',
+      });
     }
   };
 
@@ -855,7 +881,13 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
         confirmText: 'Đóng',
       });
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Lỗi cập nhật trạng thái ký hàng loạt');
+      setNotification({
+        isOpen: true,
+        type: 'error',
+        title: 'Lỗi cập nhật trạng thái ký hàng loạt',
+        message: err instanceof Error ? err.message : 'Lỗi cập nhật trạng thái ký hàng loạt',
+        confirmText: 'Đóng',
+      });
     }
   };
 
@@ -875,33 +907,39 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     setIsDocGeneratorOpen(true);
   };
 
-  // Xuất file CSV / Excel danh sách Hợp đồng
-  const handleExportCsv = () => {
+  // Xuất file Excel danh sách Hợp đồng (định dạng chuẩn VietSun)
+  const handleExportCsv = async () => {
     const list = displayedContracts;
     if (list.length === 0) {
-      alert('Không có dữ liệu để xuất file.');
+      setNotification({
+        isOpen: true,
+        type: 'warning',
+        title: 'Không có dữ liệu',
+        message: 'Không có dữ liệu hợp đồng để xuất file.',
+        confirmText: 'Đóng',
+      });
       return;
     }
 
-    const headers = [
-      'STT',
-      'Số hợp đồng',
-      'Loại hợp đồng',
-      'Trạng thái HĐ',
-      'Tình trạng ký',
-      'Ngày ký',
-      'Mã nhân viên',
-      'Họ và tên',
-      'Khối',
-      'Phòng ban',
-      'Chức vụ',
-      'Thời hạn',
-      'Từ ngày',
-      'Đến ngày',
-      isTraining ? 'Lương / Phụ cấp đào tạo' : 'Lương thử việc',
-      'Bậc lương',
-      'Ngạch lương',
-      'Số điện thoại',
+    const columns = [
+      { header: 'STT', width: 7, align: 'center' as const },
+      { header: 'Số hợp đồng', width: 15, align: 'center' as const },
+      { header: 'Loại hợp đồng', width: 15, align: 'center' as const },
+      { header: 'Trạng thái HĐ', width: 15, align: 'center' as const },
+      { header: 'Tình trạng ký', width: 14, align: 'center' as const },
+      { header: 'Ngày ký', width: 14, align: 'center' as const },
+      { header: 'Mã nhân viên', width: 13, align: 'center' as const },
+      { header: 'Họ và tên', width: 25, align: 'left' as const },
+      { header: 'Khối', width: 16, align: 'left' as const },
+      { header: 'Phòng ban', width: 24, align: 'left' as const },
+      { header: 'Chức vụ', width: 20, align: 'left' as const },
+      { header: 'Thời hạn', width: 14, align: 'center' as const },
+      { header: 'Từ ngày', width: 14, align: 'center' as const },
+      { header: 'Đến ngày', width: 14, align: 'center' as const },
+      { header: isTraining ? 'Lương / Phụ cấp đào tạo' : 'Lương thử việc', width: 22, align: 'right' as const },
+      { header: 'Bậc lương', width: 14, align: 'center' as const },
+      { header: 'Ngạch lương', width: 16, align: 'center' as const },
+      { header: 'Số điện thoại', width: 16, align: 'center' as const },
     ];
 
     const rows = list.map((c, idx) => {
@@ -909,38 +947,36 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
       const salaryDisplay = formatSalaryDisplay(c.probationSalary || c.salary);
       return [
         idx + 1,
-        `"${(c.contractNumber || '').replace(/"/g, '""')}"`,
+        c.contractNumber || '',
         c.contractType || '',
         c.status || '',
         c.isSigned ? 'Đã ký' : 'Chưa ký',
         c.signDate || '',
         c.msnv || emp?.msnv || '',
-        `"${(c.fullName || emp?.fullName || '').replace(/"/g, '""')}"`,
-        `"${(emp?.khoi || '').replace(/"/g, '""')}"`,
-        `"${(c.department || emp?.phongBan || emp?.department || '').replace(/"/g, '""')}"`,
-        `"${(c.position || emp?.chucVu || '').replace(/"/g, '""')}"`,
+        c.fullName || emp?.fullName || '',
+        emp?.khoi || '',
+        c.department || emp?.phongBan || emp?.department || '',
+        c.position || emp?.chucVu || '',
         c.duration || '',
         c.startDate || '',
         c.endDate || '',
-        `"${salaryDisplay.replace(/"/g, '""')}"`,
-        `"${(c.bacLuong || '').replace(/"/g, '""')}"`,
-        `"${(c.ngachLuong || '').replace(/"/g, '""')}"`,
+        salaryDisplay,
+        c.bacLuong || '',
+        c.ngachLuong || '',
         emp?.soDienThoai || '',
       ];
     });
 
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = isTraining
-      ? `Danh_Sach_Hop_Dong_Dao_Tao_${new Date().toISOString().slice(0, 10)}.csv`
-      : `Danh_Sach_Hop_Dong_Thu_Viec_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    const dateTag = new Date().toISOString().slice(0, 10);
+    await exportStyledExcelTable({
+      sheetName: isTraining ? 'HopDongDaoTao' : 'HopDongThuViec',
+      title: isTraining ? 'DANH SÁCH HỢP ĐỒNG ĐÀO TẠO' : 'DANH SÁCH HỢP ĐỒNG THỬ VIỆC',
+      fileName: isTraining
+        ? `Danh_Sach_Hop_Dong_Dao_Tao_${dateTag}.xlsx`
+        : `Danh_Sach_Hop_Dong_Thu_Viec_${dateTag}.xlsx`,
+      columns,
+      rows,
+    });
   };
 
   return (
@@ -981,6 +1017,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
             Làm mới
           </button>
 
+          {canExportContract && (
           <button
             type="button"
             onClick={handleExportCsv}
@@ -989,7 +1026,9 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
             <Download className="w-4 h-4 text-slate-500" />
             Xuất Excel
           </button>
+          )}
 
+          {canImportContract && (
           <button
             type="button"
             onClick={() => setIsImportSalaryModalOpen(true)}
@@ -1002,6 +1041,17 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
           >
             <Upload className={`w-4 h-4 ${isTraining ? 'text-emerald-700' : 'text-blue-700'}`} />
             Import Excel Lương / Bậc / Ngạch
+          </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setIsContractImportHistoryOpen(true)}
+            className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-2 shadow-2xs transition-colors cursor-pointer"
+            title="Xem lịch sử Import Excel Hợp đồng"
+          >
+            <History className="w-4 h-4 text-blue-600" />
+            Lịch sử Import
           </button>
 
           {selectedContractIds.size > 0 && (
@@ -2298,6 +2348,12 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
         note={notification.note}
         confirmText={notification.confirmText}
         onConfirm={notification.onConfirm}
+      />
+      <ModuleImportHistoryModal
+        isOpen={isContractImportHistoryOpen}
+        onClose={() => setIsContractImportHistoryOpen(false)}
+        moduleCode="contracts"
+        moduleTitle="Hợp đồng"
       />
     </div>
   );

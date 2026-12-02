@@ -45,6 +45,7 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  Shirt,
 } from 'lucide-react';
 import { CardTemplate, Department, Division, Employee, ParentDepartment, SubDepartment } from '../types';
 import { IdCardPreview } from './IdCardPreview';
@@ -53,7 +54,10 @@ import { TerminateContractModal } from './TerminateContractModal';
 import { RenewContractModal } from './RenewContractModal';
 import { ContractHistoryModal } from './ContractHistoryModal';
 import { SyncVietSunModal } from './SyncVietSunModal';
+import { useAuth } from '../auth/AuthContext';
+import { ModuleImportHistoryModal } from './rbac/ModuleImportHistoryModal';
 import { WorkHistoryTab } from './WorkHistoryTab';
+import { EmployeeUniformHistoryTab } from './uniforms/EmployeeUniformHistoryTab';
 import { CccdCheckWarningModal } from './CccdCheckWarningModal';
 import { TerminateModal, RehireModal } from './WorkHistoryModals';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -182,11 +186,17 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
   initialViewingEmployeeId,
   onClearInitialViewingEmployeeId,
 }) => {
+  const { hasPermission } = useAuth();
+  const canCreateEmp = hasPermission('employee.create');
+  const canImportEmp = hasPermission('employee.import');
+  const canExportEmp = hasPermission('employee.export');
+  const canSyncEmp = hasPermission('employee.sync_vietsun');
+  const [isEmpImportHistoryOpen, setIsEmpImportHistoryOpen] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState('');
-  const [khoiFilter, setKhoiFilter] = useState('ALL');
-  const [phongBanFilter, setPhongBanFilter] = useState('ALL');
   const [deptFilter, setDeptFilter] = useState('ALL');
-  const [workStatusFilter, setWorkStatusFilter] = useState<'ALL' | 'ACTIVE' | 'RESIGNED'>('ALL');
+  const [qualificationFilter, setQualificationFilter] = useState('ALL');
+  const [skillFilter, setSkillFilter] = useState('ALL');
   const [joinDateFrom, setJoinDateFrom] = useState('');
   const [joinDateTo, setJoinDateTo] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -203,7 +213,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
 
   // Xem chi tiết hồ sơ nhân sự đầy đủ
   const [viewingProfileEmployee, setViewingProfileEmployee] = useState<Employee | null>(null);
-  const [profileViewTab, setProfileViewTab] = useState<'details' | 'work_history'>('details');
+  const [profileViewTab, setProfileViewTab] = useState<'details' | 'work_history' | 'uniform_history'>('details');
 
   // Tự động mở hồ sơ chi tiết khi chuyển từ báo cáo Lịch sử làm việc
   React.useEffect(() => {
@@ -334,100 +344,16 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
   // CẤU TRÚC 3 CẤP: OPTIONS LỌC & DANH MỤC
   // ==========================================
 
-  // 1. Cấp 1: Danh sách Khối
-  const availableKhoiOptions = useMemo(() => {
-    const map = new Map<string, { id: string; name: string }>();
-    divisions.forEach((div) => {
-      if (div.name?.trim()) {
-        map.set(div.id || div.name.trim(), { id: div.id, name: div.name.trim() });
-      }
-    });
-    employees.forEach((emp) => {
-      const k = (emp.khoi || emp.khoi2 || '').trim();
-      if (k && !Array.from(map.values()).some((x) => stripViAccents(x.name) === stripViAccents(k))) {
-        map.set(k, { id: emp.divisionId || k, name: k });
-      }
-    });
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-  }, [divisions, employees]);
-
-  // 2. Cấp 2: Danh sách Phòng ban (Bộ phận) - Tự động lọc theo Khối nếu có
-  const availablePhongBanOptions = useMemo(() => {
-    let list = departments;
-    if (khoiFilter !== 'ALL') {
-      const selectedDiv = divisions.find(
-        (d) => d.id === khoiFilter || stripViAccents(d.name) === stripViAccents(khoiFilter)
-      );
-      list = departments.filter((d) => {
-        if (selectedDiv) {
-          return d.divisionId === selectedDiv.id || stripViAccents(d.divisionName || '') === stripViAccents(selectedDiv.name);
-        }
-        return stripViAccents(d.divisionName || '') === stripViAccents(khoiFilter);
-      });
-    }
-
-    const map = new Map<string, { id: string; name: string; code?: string }>();
-    list.forEach((d) => {
-      if (d.name?.trim()) {
-        map.set(d.id || d.name.trim(), { id: d.id, name: d.name.trim(), code: d.code });
-      }
-    });
-
-    employees.forEach((emp) => {
-      if (khoiFilter !== 'ALL') {
-        const empK = (emp.khoi || emp.khoi2 || '').trim();
-        if (emp.divisionId !== khoiFilter && stripViAccents(empK) !== stripViAccents(khoiFilter)) {
-          return;
-        }
-      }
-      const pb = (emp.phongBan || '').trim();
-      if (pb && !Array.from(map.values()).some((x) => stripViAccents(x.name) === stripViAccents(pb))) {
-        map.set(pb, { id: emp.departmentId || pb, name: pb, code: emp.kyHieuPb });
-      }
-    });
-
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-  }, [departments, divisions, employees, khoiFilter]);
-
-  // 3. Cấp 3: Danh sách Phòng ban con (Bộ phận con) - Tự động lọc theo Phòng ban & Khối
+  // Danh sách Phòng ban con (Bộ phận con)
   const availableSubDepts = useMemo(() => {
-    let list = subDepartments;
-    if (phongBanFilter !== 'ALL') {
-      const selectedDept = departments.find(
-        (d) => d.id === phongBanFilter || stripViAccents(d.name) === stripViAccents(phongBanFilter)
-      );
-      list = subDepartments.filter((s) => {
-        if (selectedDept) {
-          return s.departmentId === selectedDept.id || stripViAccents(s.departmentName || '') === stripViAccents(selectedDept.name);
-        }
-        return stripViAccents(s.departmentName || '') === stripViAccents(phongBanFilter);
-      });
-    } else if (khoiFilter !== 'ALL') {
-      const selectedDiv = divisions.find(
-        (d) => d.id === khoiFilter || stripViAccents(d.name) === stripViAccents(khoiFilter)
-      );
-      list = subDepartments.filter((s) => {
-        if (selectedDiv) {
-          return s.divisionId === selectedDiv.id || stripViAccents(s.divisionName || '') === stripViAccents(selectedDiv.name);
-        }
-        return stripViAccents(s.divisionName || '') === stripViAccents(khoiFilter);
-      });
-    }
-
     const map = new Map<string, { id: string; name: string }>();
-    list.forEach((s) => {
+    subDepartments.forEach((s) => {
       if (s.name?.trim()) {
         map.set(s.id || s.name.trim(), { id: s.id, name: s.name.trim() });
       }
     });
 
     employees.forEach((emp) => {
-      if (phongBanFilter !== 'ALL') {
-        const empPb = (emp.phongBan || '').trim();
-        if (emp.departmentId !== phongBanFilter && stripViAccents(empPb) !== stripViAccents(phongBanFilter)) {
-          return;
-        }
-      }
       const pbc = (emp.phongBanCon || emp.department || emp.boPhan || '').trim();
       if (pbc && !Array.from(map.values()).some((x) => stripViAccents(x.name) === stripViAccents(pbc))) {
         map.set(pbc, { id: emp.subDepartmentId || pbc, name: pbc });
@@ -435,7 +361,31 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
     });
 
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-  }, [subDepartments, departments, divisions, employees, phongBanFilter, khoiFilter]);
+  }, [subDepartments, employees]);
+
+  const collectDistinctFieldValues = (getter: (emp: Employee) => string | undefined) => {
+    const map = new Map<string, string>();
+    employees.forEach((emp) => {
+      const val = (getter(emp) || '').trim();
+      if (!val) return;
+      const key = stripViAccents(val);
+      if (!map.has(key)) {
+        map.set(key, val);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'vi'));
+  };
+
+  // Danh sách Trình độ chuyên môn & Tay nghề
+  const availableQualifications = useMemo(
+    () => collectDistinctFieldValues((emp) => emp.trinhDoChuyenMon),
+    [employees]
+  );
+
+  const availableSkills = useMemo(
+    () => collectDistinctFieldValues((emp) => emp.tayNghe),
+    [employees]
+  );
 
   const departmentNames = useMemo(() => {
     return departments.map((d) => d.name);
@@ -452,21 +402,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
     return counts;
   }, [employees]);
 
-  // Đếm số lượng nhân sự đang làm vs đã nghỉ việc
-  const workStatusCounts = useMemo(() => {
-    let active = 0;
-    let resigned = 0;
-    for (const emp of employees) {
-      if (isContractTerminated(emp)) {
-        resigned++;
-      } else {
-        active++;
-      }
-    }
-    return { active, resigned, total: employees.length };
-  }, [employees]);
-
-  // Bộ lọc danh sách nhân viên theo 3 cấp phân cấp
+  // Bộ lọc danh sách nhân viên
   const filteredEmployees = useMemo(() => {
     const fromTs = parseDateToUtcTimestamp(joinDateFrom);
     const toTs = parseDateToUtcTimestamp(joinDateTo);
@@ -492,28 +428,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
         (emp.cccd && emp.cccd.toLowerCase().includes(q)) ||
         (emp.soDienThoai && emp.soDienThoai.toLowerCase().includes(q));
 
-      // 1. Lọc theo Khối (Cấp 1)
-      let matchKhoi = true;
-      if (khoiFilter !== 'ALL') {
-        const kTarget = stripViAccents(khoiFilter);
-        matchKhoi =
-          emp.divisionId === khoiFilter ||
-          stripViAccents(emp.khoi || '') === kTarget ||
-          stripViAccents(emp.khoi2 || '') === kTarget;
-      }
-
-      // 2. Lọc theo Phòng ban (Bộ phận) (Cấp 2)
-      let matchPhongBan = true;
-      if (phongBanFilter !== 'ALL') {
-        const pbTarget = stripViAccents(phongBanFilter);
-        matchPhongBan =
-          emp.departmentId === phongBanFilter ||
-          stripViAccents(emp.phongBan || '') === pbTarget ||
-          stripViAccents(emp.kyHieuPb || '') === pbTarget ||
-          stripViAccents(emp.department || '') === pbTarget;
-      }
-
-      // 3. Lọc theo Phòng ban con (Bộ phận con) (Cấp 3)
+      // Lọc theo Phòng ban con (Bộ phận con)
       let matchDept = true;
       if (deptFilter !== 'ALL') {
         const deptTarget = stripViAccents(deptFilter);
@@ -525,12 +440,17 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
           stripViAccents(emp.phongBan || '') === deptTarget;
       }
 
-      // 4. Lọc theo tình trạng làm việc (Đang làm / Đã nghỉ việc)
-      let matchWorkStatus = true;
-      if (workStatusFilter === 'ACTIVE') {
-        matchWorkStatus = !isContractTerminated(emp);
-      } else if (workStatusFilter === 'RESIGNED') {
-        matchWorkStatus = isContractTerminated(emp);
+      // Lọc theo Trình độ chuyên môn
+      let matchQualification = true;
+      if (qualificationFilter !== 'ALL') {
+        matchQualification =
+          stripViAccents(emp.trinhDoChuyenMon || '') === stripViAccents(qualificationFilter);
+      }
+
+      // Lọc theo Tay nghề
+      let matchSkill = true;
+      if (skillFilter !== 'ALL') {
+        matchSkill = stripViAccents(emp.tayNghe || '') === stripViAccents(skillFilter);
       }
 
       // Lọc theo ngày vào làm
@@ -545,7 +465,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
         }
       }
 
-      return matchQuery && matchKhoi && matchPhongBan && matchDept && matchWorkStatus && matchJoinDate;
+      return matchQuery && matchDept && matchQualification && matchSkill && matchJoinDate;
     });
 
     // Sắp xếp danh sách nhân viên theo tiêu chí lựa chọn (Mặc định: Mã số nhân viên MSNV tăng dần)
@@ -583,10 +503,9 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
   }, [
     employees,
     searchQuery,
-    khoiFilter,
-    phongBanFilter,
     deptFilter,
-    workStatusFilter,
+    qualificationFilter,
+    skillFilter,
     joinDateFrom,
     joinDateTo,
     sortBy,
@@ -1097,6 +1016,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
 
         <div className="flex flex-wrap items-center gap-2.5">
           {/* NÚT ĐỒNG BỘ API VIỆT SUN (https://viet-sun-id-card.vercel.app/api/employees) */}
+          {canSyncEmp && (
           <button
             type="button"
             onClick={() => setIsSyncModalOpen(true)}
@@ -1106,8 +1026,10 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
             <RefreshCw className="w-4 h-4" />
             ĐỒNG BỘ API VIỆT SUN
           </button>
+          )}
 
           {/* IMPORT EXCEL BUTTON (Highlighted as requested) */}
+          {canImportEmp && (
           <button
             type="button"
             onClick={onOpenImportModal}
@@ -1116,21 +1038,48 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
             <FileSpreadsheet className="w-4 h-4" />
             IMPORT EXCEL
           </button>
-
-
+          )}
 
           <button
             type="button"
-            disabled={employees.length === 0}
-            onClick={() => exportEmployeesToExcel(employees)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg disabled:opacity-50 cursor-pointer transition-colors"
+            onClick={() => setIsEmpImportHistoryOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg cursor-pointer transition-colors"
+            title="Xem lịch sử Import Excel nhân viên"
           >
-            <Download className="w-3.5 h-3.5" />
-            Xuất Ra Excel (.xlsx)
+            <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
+            Lịch sử Import
           </button>
 
+          {canExportEmp && (
+          <button
+            type="button"
+            disabled={filteredEmployees.length === 0}
+            onClick={() => exportEmployeesToExcel(filteredEmployees)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg disabled:opacity-50 cursor-pointer transition-colors"
+            title={
+              joinDateFrom ||
+              joinDateTo ||
+              deptFilter !== 'ALL' ||
+              qualificationFilter !== 'ALL' ||
+              skillFilter !== 'ALL' ||
+              searchQuery.trim()
+                ? `Xuất ${filteredEmployees.length} nhân viên đang lọc ra file Excel (.xlsx)`
+                : 'Xuất toàn bộ danh sách nhân viên ra file Excel (.xlsx)'
+            }
+          >
+            <Download className="w-3.5 h-3.5" />
+            {joinDateFrom ||
+            joinDateTo ||
+            deptFilter !== 'ALL' ||
+            qualificationFilter !== 'ALL' ||
+            skillFilter !== 'ALL' ||
+            searchQuery.trim()
+              ? `Xuất Excel (${filteredEmployees.length} đang lọc)`
+              : 'Xuất Ra Excel (.xlsx)'}
+          </button>
+          )}
 
-
+          {canCreateEmp && (
           <button
             type="button"
             onClick={openAddModal}
@@ -1139,6 +1088,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
             <UserPlus className="w-4 h-4" />
             Thêm Nhân Viên Mới
           </button>
+          )}
         </div>
       </div>
 
@@ -1176,50 +1126,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
               />
             </div>
 
-            {/* CẤP 1: Lọc theo Khối */}
-            <select
-              value={khoiFilter}
-              onChange={(e) => {
-                setKhoiFilter(e.target.value);
-                setPhongBanFilter('ALL');
-                setDeptFilter('ALL');
-                setCurrentPage(1);
-              }}
-              className="px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-medium text-slate-700 focus:bg-white focus:outline-none focus:border-blue-600"
-              title="Lọc theo Khối (Cấp 1)"
-            >
-              <option value="ALL">Tất cả Khối ({availableKhoiOptions.length})</option>
-              {availableKhoiOptions.map((k) => (
-                <option key={k.id || k.name} value={k.id || k.name}>
-                  {k.name}
-                </option>
-              ))}
-            </select>
-
-            {/* CẤP 2: Lọc theo Phòng ban (kèm Ký hiệu PB) */}
-            <select
-              value={phongBanFilter}
-              onChange={(e) => {
-                setPhongBanFilter(e.target.value);
-                setDeptFilter('ALL');
-                setCurrentPage(1);
-              }}
-              className="px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-medium text-slate-700 focus:bg-white focus:outline-none focus:border-blue-600"
-              title="Lọc theo Phòng ban (Cấp 2)"
-            >
-              <option value="ALL">
-                {khoiFilter === 'ALL'
-                  ? `Tất cả phòng ban (${availablePhongBanOptions.length})`
-                  : `Phòng ban thuộc Khối (${availablePhongBanOptions.length})`}
-              </option>
-              {availablePhongBanOptions.map((pb) => (
-                <option key={pb.id || pb.name} value={pb.id || pb.name}>
-                  {pb.code ? `[${pb.code}] ` : ''}{pb.name}
-                </option>
-              ))}
-            </select>
-
-            {/* CẤP 3: Lọc theo Phòng ban con / Bộ phận con */}
+            {/* Lọc theo Bộ phận con */}
             <select
               value={deptFilter}
               onChange={(e) => {
@@ -1227,12 +1134,10 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
                 setCurrentPage(1);
               }}
               className="px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-medium text-slate-700 focus:bg-white focus:outline-none focus:border-blue-600"
-              title="Lọc theo Phòng ban con (Cấp 3)"
+              title="Lọc theo bộ phận con"
             >
               <option value="ALL">
-                {phongBanFilter === 'ALL'
-                  ? `Tất cả bộ phận con (${availableSubDepts.length})`
-                  : `Bộ phận con trực thuộc (${availableSubDepts.length})`}
+                Tất cả bộ phận con ({availableSubDepts.length})
               </option>
               {availableSubDepts.map((sub) => (
                 <option key={sub.id || sub.name} value={sub.id || sub.name}>
@@ -1241,19 +1146,44 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
               ))}
             </select>
 
-            {/* Lọc theo Tình trạng làm việc (Đang làm / Đã nghỉ việc) */}
+            {/* Lọc theo Trình độ chuyên môn */}
             <select
-              value={workStatusFilter}
+              value={qualificationFilter}
               onChange={(e) => {
-                setWorkStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'RESIGNED');
+                setQualificationFilter(e.target.value);
                 setCurrentPage(1);
               }}
               className="px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-medium text-slate-700 focus:bg-white focus:outline-none focus:border-blue-600"
-              title="Lọc theo tình trạng làm việc"
+              title="Lọc theo trình độ chuyên môn"
             >
-              <option value="ALL">Tất cả tình trạng ({workStatusCounts.total})</option>
-              <option value="ACTIVE">Đang làm việc ({workStatusCounts.active})</option>
-              <option value="RESIGNED">Đã nghỉ việc ({workStatusCounts.resigned})</option>
+              <option value="ALL">
+                Tất cả trình độ chuyên môn ({availableQualifications.length})
+              </option>
+              {availableQualifications.map((q) => (
+                <option key={q} value={q}>
+                  {q}
+                </option>
+              ))}
+            </select>
+
+            {/* Lọc theo Tay nghề */}
+            <select
+              value={skillFilter}
+              onChange={(e) => {
+                setSkillFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="px-3 py-2 text-xs bg-slate-50 border border-slate-300 rounded-lg font-medium text-slate-700 focus:bg-white focus:outline-none focus:border-blue-600"
+              title="Lọc theo tay nghề"
+            >
+              <option value="ALL">
+                Tất cả tay nghề ({availableSkills.length})
+              </option>
+              {availableSkills.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
             </select>
 
             {/* Join Date Range Filter (Lọc theo khoảng ngày vào làm) */}
@@ -1294,50 +1224,18 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
                 )}
               </div>
             </div>
-
-            {/* Sắp xếp danh sách */}
-            <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs">
-              <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
-              <span className="font-semibold text-slate-700 whitespace-nowrap">Sắp xếp:</span>
-              <select
-                value={`${sortBy}_${sortOrder}`}
-                onChange={(e) => {
-                  const [f, o] = e.target.value.split('_') as [any, any];
-                  setSortBy(f);
-                  setSortOrder(o);
-                  setCurrentPage(1);
-                }}
-                className="bg-transparent border-none text-xs font-medium text-slate-700 focus:outline-none cursor-pointer pr-1"
-                title="Chọn tiêu chí sắp xếp nhân viên"
-              >
-                <option value="msnv_desc">Mã NV: Số lớn nhất lên đầu (Giảm dần)</option>
-                <option value="msnv_asc">Mã NV: Số nhỏ nhất lên đầu (Tăng dần)</option>
-                <option value="fullName_asc">Họ và tên: A → Z</option>
-                <option value="fullName_desc">Họ và tên: Z → A</option>
-                <option value="joinDate_desc">Ngày vào làm: Mới nhất trước</option>
-                <option value="joinDate_asc">Ngày vào làm: Cũ nhất trước</option>
-                {workStatusFilter === 'RESIGNED' && (
-                  <>
-                    <option value="resignedDate_desc">Ngày nghỉ: Gần nhất trước</option>
-                    <option value="resignedDate_asc">Ngày nghỉ: Cũ nhất trước</option>
-                  </>
-                )}
-                <option value="createdAt_desc">Mới thêm vào hệ thống</option>
-              </select>
-            </div>
           </div>
 
           {/* Batch Selection Action Buttons */}
           <div className="flex flex-wrap items-center gap-2">
-            {(joinDateFrom || joinDateTo || khoiFilter !== 'ALL' || deptFilter !== 'ALL' || phongBanFilter !== 'ALL' || workStatusFilter !== 'ALL' || searchQuery.trim() || sortBy !== 'msnv' || sortOrder !== 'desc') && (
+            {(joinDateFrom || joinDateTo || deptFilter !== 'ALL' || qualificationFilter !== 'ALL' || skillFilter !== 'ALL' || searchQuery.trim() || sortBy !== 'msnv' || sortOrder !== 'desc') && (
               <button
                 type="button"
                 onClick={() => {
                   setSearchQuery('');
-                  setKhoiFilter('ALL');
-                  setPhongBanFilter('ALL');
                   setDeptFilter('ALL');
-                  setWorkStatusFilter('ALL');
+                  setQualificationFilter('ALL');
+                  setSkillFilter('ALL');
                   setJoinDateFrom('');
                   setJoinDateTo('');
                   setSortBy('msnv');
@@ -1353,7 +1251,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
             )}
 
             {filteredEmployees.length > 0 &&
-              (joinDateFrom || joinDateTo || khoiFilter !== 'ALL' || deptFilter !== 'ALL' || phongBanFilter !== 'ALL' || workStatusFilter !== 'ALL' || searchQuery.trim()) && (
+              (joinDateFrom || joinDateTo || deptFilter !== 'ALL' || qualificationFilter !== 'ALL' || skillFilter !== 'ALL' || searchQuery.trim()) && (
                 <button
                   type="button"
                   onClick={() =>
@@ -2002,7 +1900,8 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
                   setActionMenuState(null);
                   const text = `MSNV: ${targetEmp.msnv}\nHọ tên: ${targetEmp.fullName}\nBộ phận: ${targetEmp.department}\nNgày vào: ${targetEmp.joinDate}\nCCCD: ${targetEmp.cccd || ''}\nSĐT: ${targetEmp.soDienThoai || ''}`;
                   navigator.clipboard.writeText(text);
-                  alert(`Đã sao chép thông tin của ${targetEmp.fullName} vào bộ nhớ tạm!`);
+                  setPhotoStatusBanner(`Đã sao chép thông tin của ${targetEmp.fullName} vào bộ nhớ tạm!`);
+                  setTimeout(() => setPhotoStatusBanner(null), 3500);
                 }}
                 className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-slate-50 hover:text-slate-900 cursor-pointer transition-colors"
               >
@@ -2137,6 +2036,18 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
                 <History className="w-3.5 h-3.5" />
                 <span>2. Lịch sử làm việc & Tái tuyển dụng</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setProfileViewTab('uniform_history')}
+                className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
+                  profileViewTab === 'uniform_history'
+                    ? 'border-blue-600 text-blue-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Shirt className="w-3.5 h-3.5" />
+                <span>3. Lịch sử đồng phục</span>
+              </button>
             </div>
 
             {/* Profile Content Body */}
@@ -2147,6 +2058,8 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
                   onOpenTerminateModal={() => setTerminatingWorkHistoryEmp(viewingProfileEmployee)}
                   onOpenRehireModal={() => setRehiringWorkHistoryEmp(viewingProfileEmployee)}
                 />
+              ) : profileViewTab === 'uniform_history' ? (
+                <EmployeeUniformHistoryTab employeeId={viewingProfileEmployee.id} />
               ) : (
                 <>
                   {/* Section 1: Công tác & Vị trí */}
@@ -3854,6 +3767,12 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
           }}
         />
       )}
+      <ModuleImportHistoryModal
+        isOpen={isEmpImportHistoryOpen}
+        onClose={() => setIsEmpImportHistoryOpen(false)}
+        moduleCode="employees"
+        moduleTitle="Quản lý nhân viên"
+      />
     </div>
   );
 };

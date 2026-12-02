@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Employee, RESIGNATION_REASONS } from '../types';
 import { api } from '../api';
+import { fileToBase64, rbacApi } from '../rbacApi';
 
 export interface ResignationExcelImportModalProps {
   isOpen: boolean;
@@ -135,6 +136,7 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
   const [searchQuery, setSearchQuery] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const selectedFileRef = useRef<File | null>(null);
 
   // Reset khi mở lại modal
   React.useEffect(() => {
@@ -178,6 +180,7 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
 
   // Đọc và phân tích file Excel
   const handleProcessFile = async (uploadedFile: File) => {
+    selectedFileRef.current = uploadedFile;
     setIsParsing(true);
     setParseError('');
     setParsedRows([]);
@@ -496,10 +499,14 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
   const handleExecuteImport = async () => {
     const rowsToProcess = parsedRows.filter((r) => r.selected && r.status === 'matched');
     if (rowsToProcess.length === 0) {
-      alert('Không có nhân viên hợp lệ nào được chọn để import.');
+      setParseError('Không có nhân viên hợp lệ nào được chọn để import.');
       return;
     }
 
+    const startedAt = new Date().toISOString();
+    let importOk = false;
+    let importErrMsg = '';
+    let updatedCountVal = 0;
     try {
       setIsSubmitting(true);
 
@@ -516,6 +523,8 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
 
       // Gọi API batch xử lý đồng thời chấm dứt hợp đồng và tạo đơn nghỉ việc
       const res = await api.batchTerminateAndResign(items);
+      importOk = true;
+      updatedCountVal = res.updatedCount || items.length;
 
       // Cập nhật lại state của nhân viên trên giao diện nếu có onUpdateEmployee
       if (onUpdateEmployee) {
@@ -543,8 +552,32 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
       onClose();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Có lỗi xảy ra khi thực hiện import';
-      alert(msg);
+      importErrMsg = msg;
+      setParseError(msg);
     } finally {
+      try {
+        const fileBase64 = selectedFileRef.current ? await fileToBase64(selectedFileRef.current) : '';
+        await rbacApi.recordImportHistory({
+          moduleCode: 'resignation',
+          moduleName: 'Nhân viên nghỉ việc',
+          originalFileName: selectedFileRef.current?.name || fileName || 'resignation_import.xlsx',
+          fileBase64,
+          fileMimeType: selectedFileRef.current?.type || '',
+          startedAt,
+          completedAt: new Date().toISOString(),
+          totalRows: parsedRows.length,
+          successRows: importOk ? updatedCountVal : 0,
+          failedRows: importOk ? Math.max(0, parsedRows.length - updatedCountVal) : parsedRows.length,
+          status: !importOk ? 'failed' : updatedCountVal < parsedRows.length ? 'partial' : 'success',
+          errorSummary: importErrMsg,
+          details: parsedRows.slice(0, 500).map((r) => ({
+            rowNumber: r.rowNumber,
+            recordIdentifier: r.msnv || r.fullName || '',
+            status: (importOk && r.status === 'matched' ? 'success' : 'failed') as 'success' | 'failed',
+            errorMessage: !importOk ? importErrMsg : r.errorReason || '',
+          })),
+        });
+      } catch {}
       setIsSubmitting(false);
     }
   };

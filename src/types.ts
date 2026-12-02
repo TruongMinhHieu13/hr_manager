@@ -301,7 +301,21 @@ export type ActiveTab =
   | 'designer'
   | 'print'
   | 'history'
-  | 'settings';
+  | 'settings'
+  | 'uniform_dashboard'
+  | 'uniform_items'
+  | 'uniform_sizes'
+  | 'uniform_norms'
+  | 'uniform_campaigns'
+  | 'uniform_tracking'
+  | 'uniform_reports'
+  | 'rbac_dashboard'
+  | 'rbac_users'
+  | 'rbac_roles'
+  | 'rbac_permissions'
+  | 'rbac_import_history'
+  | 'rbac_audit_logs'
+  | 'rbac_login_logs';
 
 export type DecisionType = 'thuyen_chuyen' | 'bo_nhiem' | 'mien_nhiem' | 'dieu_dong';
 export type DecisionStatus =

@@ -38,6 +38,8 @@ import { api } from '../api';
 import { isContractTerminated, parseFullDate } from '../utils/employeeUtils';
 import { ResignationFormModal } from './ResignationFormModal';
 import { ResignationExcelImportModal } from './ResignationExcelImportModal';
+import { useAuth } from '../auth/AuthContext';
+import { ModuleImportHistoryModal } from './rbac/ModuleImportHistoryModal';
 import { ResignationWorkHistorySection } from './ResignationWorkHistorySection';
 import { NotificationModal, NotificationStat } from './NotificationModal';
 import { DocumentGeneratorModal } from './DocumentGeneratorModal';
@@ -106,6 +108,11 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
 
   // Modal State
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
+  const { hasPermission } = useAuth();
+  const canImportResign = hasPermission('resignation.import');
+  const canCreateResign = hasPermission('resignation.create');
+  const [isResignImportHistoryOpen, setIsResignImportHistoryOpen] = useState(false);
+
   const [isExcelImportModalOpen, setIsExcelImportModalOpen] = useState(false);
   const [editingApplication, setEditingApplication] = useState<Partial<ResignationApplication> | null>(null);
 
@@ -778,6 +785,7 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
             >
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : ''}`} />
             </button>
+            {canImportResign && (
             <button
               type="button"
               onClick={() => setIsExcelImportModalOpen(true)}
@@ -787,6 +795,17 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
               <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
               <span>Nhập từ Excel</span>
             </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsResignImportHistoryOpen(true)}
+              className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 shadow-2xs cursor-pointer transition-all"
+              title="Xem lịch sử Import Excel nghỉ việc"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-blue-600" />
+              <span>Lịch sử Import</span>
+            </button>
+            {canCreateResign && (
             <button
               type="button"
               onClick={() => {
@@ -798,6 +817,7 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
               <Plus className="w-4 h-4" />
               <span>Thêm mới đơn xin nghỉ việc</span>
             </button>
+            )}
           </div>
         </div>
 
@@ -2198,6 +2218,12 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
           </div>
         </>
       )}
+      <ModuleImportHistoryModal
+        isOpen={isResignImportHistoryOpen}
+        onClose={() => setIsResignImportHistoryOpen(false)}
+        moduleCode="resignation"
+        moduleTitle="Nhân viên nghỉ việc"
+      />
     </div>
   );
 };

@@ -8,9 +8,95 @@ import workHistoryRouter from './workHistoryRoutes.js';
 import appointmentRouter, { syncDueAppointmentDecisions } from './appointmentRoutes.js';
 import onboardingRouter from './onboardingRoutes.js';
 import trainingPlanRouter from './trainingPlanRoutes.js';
+import uniformRouter from './uniformRoutes.js';
+import rbacRouter from './rbacRoutes.js';
+import {
+  authenticate,
+  filterSensitiveEmployeeFields,
+  hasPermission,
+} from './rbacMiddleware.js';
 
 const router = express.Router();
 const WORKSPACE_ID = 'workspace_vietsun_dong_nai_v1';
+
+// 0. Hệ thống Xác thực, Phân quyền (RBAC) & Lịch sử Import tập trung
+router.use(rbacRouter);
+
+// Bắt buộc xác thực cho toàn bộ API nghiệp vụ bên dưới
+router.use(authenticate);
+
+// Kiểm soát quyền RBAC cho các endpoint chính trong routes.js
+router.use((req, res, next) => {
+  if (!req.user) return res.status(401).json({ success: false, error: 'Chưa xác thực.' });
+  if (req.user.isSuperAdmin) return next();
+
+  const p = req.path || '';
+  const m = req.method.toUpperCase();
+  let required = null;
+
+  if (p === '/employees') {
+    if (m === 'POST') required = ['employee.create'];
+  } else if (p === '/employees/batch-upsert') {
+    required = ['employee.import'];
+  } else if (p === '/employees/batch-delete') {
+    required = ['employee.delete'];
+  } else if (p === '/employees/batch-print') {
+    required = ['card.print'];
+  } else if (p === '/employees/batch-probation-salary' || p === '/employees/batch-update-salary-ranks') {
+    required = ['contract.import', 'contract.update'];
+  } else if (p === '/employees/batch-terminate-and-resign') {
+    required = ['resignation.import', 'resignation.create'];
+  } else if (p === '/employees/restore-status') {
+    required = ['resignation.restore'];
+  } else if (p.startsWith('/employees/sync-vietsun')) {
+    required = ['employee.sync_vietsun'];
+  } else if (p.startsWith('/employees/')) {
+    if (m === 'PUT') required = ['employee.update', 'card.face_crop', 'expiring_contract.manage'];
+    else if (m === 'PATCH') required = ['employee.update', 'contract.update'];
+    else if (m === 'DELETE') required = ['employee.delete'];
+  } else if (p === '/contracts' || p.startsWith('/contracts/')) {
+    if (m === 'GET') required = ['contract.view', 'contract.view_detail', 'employee.view_detail'];
+    else if (m === 'DELETE') required = ['contract.delete'];
+    else if (p === '/contracts/renew' || p === '/contracts/allocate-numbers' || m === 'POST') required = ['contract.create', 'expiring_contract.manage'];
+    else required = ['contract.update', 'contract.create'];
+  } else if (p.startsWith('/divisions') || p.startsWith('/departments') || p.startsWith('/sub-departments') || p.startsWith('/parent-departments')) {
+    if (m === 'POST') required = ['department.create'];
+    else if (m === 'PUT') required = ['department.update'];
+    else if (m === 'DELETE') required = ['department.delete'];
+  } else if (p === '/templates' || p.startsWith('/templates/')) {
+    if (m === 'GET' && p.startsWith('/templates/download/')) required = ['employee.import', 'contract.import', 'employee.export'];
+    else if (m === 'POST') required = ['card.designer.manage'];
+    else if (m === 'DELETE') required = ['card.designer.manage'];
+  } else if (p === '/document-templates' || p.startsWith('/document-templates/')) {
+    if (m === 'GET') required = ['document_template.view'];
+    else if (m === 'DELETE') required = ['document_template.delete'];
+    else required = ['document_template.create'];
+  } else if (p === '/resignation-applications' || p.startsWith('/resignation-applications/')) {
+    if (m === 'GET') required = ['resignation.view'];
+    else if (m === 'DELETE') required = ['resignation.delete'];
+    else required = ['resignation.create', 'resignation.update'];
+  } else if (p === '/settings') {
+    if (m === 'POST') required = ['settings.update'];
+  } else if (p === '/print-logs') {
+    if (m === 'POST') required = ['card.print'];
+  } else if (p === '/import-logs') {
+    if (m === 'POST') required = ['employee.import', 'contract.import', 'resignation.import'];
+  } else if (p === '/history/clear') {
+    required = ['card.history.clear'];
+  } else if (p === '/seed-sample-employees') {
+    required = ['dashboard.seed_sample'];
+  }
+
+  if (required && !hasPermission(req.user, required)) {
+    return res.status(403).json({
+      success: false,
+      code: 'FORBIDDEN',
+      error: 'Bạn không có quyền thực hiện thao tác này.',
+      requiredPermission: required,
+    });
+  }
+  next();
+});
 
 // Tích hợp router Quản lý Lịch sử làm việc & Tái tuyển dụng
 router.use(workHistoryRouter);
@@ -20,6 +106,8 @@ router.use(appointmentRouter);
 router.use(onboardingRouter);
 // Tích hợp router Kế hoạch đào tạo (Training Plans)
 router.use(trainingPlanRouter);
+// Tích hợp router Quản lý cấp phát đồng phục
+router.use(uniformRouter);
 
 // Chuẩn hóa tiếng Việt: xử lý triệt để lỗi tách dấu, lỗi VIQR, và chuẩn hóa Unicode sang dạng dựng sẵn NFC
 export function cleanVietnameseDiacritics(str) {
@@ -291,10 +379,30 @@ router.get('/workspace', async (req, res) => {
       `),
     ]);
 
+    const canViewEmployees = hasPermission(req.user, [
+      'dashboard.view',
+      'employee.view',
+      'contract.view',
+      'expiring_contract.view',
+      'birthday.view',
+      'resignation.view',
+      'appointment.view',
+      'uniform.size.view',
+      'uniform.campaign.view',
+      'card.face_crop',
+      'card.print',
+      'department.view',
+      'document_template.view',
+    ]);
+
+    const filteredEmployees = canViewEmployees
+      ? empRes.rows.map((emp) => filterSensitiveEmployeeFields(emp, req.user))
+      : [];
+
     res.json({
       success: true,
       data: {
-        employees: empRes.rows,
+        employees: filteredEmployees,
         divisions: divRes.rows,
         departments: deptRes.rows,
         subDepartments: subDeptRes.rows,
@@ -1444,7 +1552,7 @@ router.get('/contracts', async (req, res) => {
           COALESCE(e.da_ky_hop_dong, false) AS "isSigned",
           '{}'::jsonb AS "extraData",
           e.owner_id AS "ownerId",
-          COALESCE(e.updated_at, e.created_at) AS "createdAt",
+          e.created_at AS "createdAt",
           e.updated_at AS "updatedAt",
           e.photo_url AS "photoUrl",
           e.tinh_trang AS "employeeStatus"
@@ -1453,6 +1561,10 @@ router.get('/contracts', async (req, res) => {
           e.da_ky_hop_dong = true
           OR TRIM(COALESCE(e.so_hd, '')) <> ''
           OR UPPER(TRIM(COALESCE(e.loai_hd, ''))) IN ('HĐTV', 'HĐĐT', 'HDDT')
+          OR e.loai_hd ILIKE '%thử việc%'
+          OR e.loai_hd ILIKE '%thu viec%'
+          OR e.loai_hd ILIKE '%đào tạo%'
+          OR e.loai_hd ILIKE '%dao tao%'
         )
           AND NOT EXISTS (
             SELECT 1 FROM contracts c2
@@ -1461,8 +1573,8 @@ router.get('/contracts', async (req, res) => {
           )
       ) all_contracts
       ORDER BY
-        CASE WHEN id LIKE 'emp_ctr_%' THEN 1 ELSE 0 END ASC,
         "createdAt" DESC NULLS LAST,
+        CASE WHEN id LIKE 'emp_ctr_%' THEN 1 ELSE 0 END ASC,
         "isSigned" DESC,
         CASE
           WHEN "signDate" ~ '^[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}$' THEN TO_DATE("signDate", 'DD/MM/YYYY')

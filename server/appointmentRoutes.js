@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { pool } from './db.js';
+import { hasPermission, requirePermission } from './rbacMiddleware.js';
 
 const router = express.Router();
 const WORKSPACE_ID = 'workspace_vietsun_dong_nai_v1';
@@ -25,18 +26,10 @@ const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024; // 15MB
 const VALID_MOVEMENT_TYPES = new Set(['thuyen_chuyen', 'bo_nhiem', 'mien_nhiem', 'dieu_dong']);
 
 // =============================================================================
-// PHÂN QUYỀN (Tương thích cơ chế x-user-role hiện tại của hệ thống)
+// PHÂN QUYỀN (Kiểm tra theo RBAC)
 // =============================================================================
-function getUserRole(req) {
-  const raw = (req.headers['x-user-role'] || 'admin').toString().trim().toLowerCase();
-  if (raw === 'admin' || raw === 'administrator') return 'admin';
-  if (raw === 'hr' || raw === 'manager' || raw === 'nhansu') return 'hr';
-  return 'user';
-}
-
 function requireCreateEditPermission(req, res, next) {
-  const role = getUserRole(req);
-  if (role !== 'admin' && role !== 'hr') {
+  if (!hasPermission(req.user, ['appointment.create', 'appointment.update'])) {
     return res.status(403).json({
       success: false,
       error: 'Bạn không có quyền thêm hoặc chỉnh sửa biến động nhân sự.',
@@ -46,8 +39,7 @@ function requireCreateEditPermission(req, res, next) {
 }
 
 function requireApprovePermission(req, res, next) {
-  const role = getUserRole(req);
-  if (role !== 'admin' && role !== 'hr') {
+  if (!hasPermission(req.user, 'appointment.approve')) {
     return res.status(403).json({
       success: false,
       error: 'Bạn không có quyền phê duyệt hoặc hủy quyết định biến động nhân sự.',
@@ -57,11 +49,10 @@ function requireApprovePermission(req, res, next) {
 }
 
 function requireDeletePermission(req, res, next) {
-  const role = getUserRole(req);
-  if (role !== 'admin') {
+  if (!hasPermission(req.user, 'appointment.delete')) {
     return res.status(403).json({
       success: false,
-      error: 'Chỉ Quản trị viên mới có quyền xóa quyết định biến động nhân sự.',
+      error: 'Bạn không có quyền xóa quyết định biến động nhân sự.',
     });
   }
   next();
@@ -561,7 +552,7 @@ function mapPositionHistoryRow(r) {
 // =============================================================================
 // 1. DANH SÁCH BIẾN ĐỘNG NHÂN SỰ (4 LOẠI, LỌC ĐA TIÊU CHÍ + CẢNH BÁO ĐIỀU ĐỘNG)
 // =============================================================================
-router.get('/appointments', async (req, res) => {
+router.get('/appointments', requirePermission('appointment.view'), async (req, res) => {
   try {
     await syncDueAppointmentDecisions();
 
@@ -645,7 +636,7 @@ router.get('/appointments', async (req, res) => {
 // =============================================================================
 // 2. LỊCH SỬ BIẾN ĐỘNG & NHẬT KÝ THAO TÁC
 // =============================================================================
-router.get('/appointments/position-histories', async (req, res) => {
+router.get('/appointments/position-histories', requirePermission('appointment.view'), async (req, res) => {
   try {
     await syncDueAppointmentDecisions();
     const { employeeId, search, movementType } = req.query;
@@ -696,7 +687,7 @@ router.get('/appointments/position-histories', async (req, res) => {
   }
 });
 
-router.get('/appointments/by-employee/:employeeId', async (req, res) => {
+router.get('/appointments/by-employee/:employeeId', requirePermission(['appointment.view', 'employee.view_detail']), async (req, res) => {
   try {
     await syncDueAppointmentDecisions();
     const { employeeId } = req.params;
@@ -757,7 +748,7 @@ router.get('/appointments/by-employee/:employeeId', async (req, res) => {
   }
 });
 
-router.get('/appointments/:id/logs', async (req, res) => {
+router.get('/appointments/:id/logs', requirePermission('appointment.view_detail'), async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT * FROM personnel_movement_logs WHERE movement_id = $1 ORDER BY created_at DESC`,
@@ -772,7 +763,7 @@ router.get('/appointments/:id/logs', async (req, res) => {
 // =============================================================================
 // 3. XEM CHI TIẾT & TẢI FILE ĐÍNH KÈM
 // =============================================================================
-router.get('/appointments/:id', async (req, res) => {
+router.get('/appointments/:id', requirePermission('appointment.view_detail'), async (req, res) => {
   try {
     await syncDueAppointmentDecisions();
     const result = await pool.query(`SELECT * FROM appointment_decisions WHERE id = $1`, [req.params.id]);
@@ -785,7 +776,7 @@ router.get('/appointments/:id', async (req, res) => {
   }
 });
 
-router.get('/appointments/:id/attachment', async (req, res) => {
+router.get('/appointments/:id/attachment', requirePermission('appointment.view_detail'), async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT attachment_name, attachment_path, attachment_mime FROM appointment_decisions WHERE id = $1`,
@@ -861,10 +852,10 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
     if (decisionType === 'mien_nhiem' && (!String(positionTitle).trim() || !String(reason).trim())) {
       return res.status(400).json({ success: false, error: 'Vui lòng nhập chức vụ bị miễn nhiệm và lý do miễn nhiệm.' });
     }
-    if ((decisionType === 'thuyen_chuyen' || decisionType === 'dieu_dong') && !String(reason).trim()) {
+    if (decisionType === 'dieu_dong' && !String(reason).trim()) {
       return res.status(400).json({
         success: false,
-        error: decisionType === 'thuyen_chuyen' ? 'Vui lòng nhập lý do thuyên chuyển.' : 'Vui lòng nhập lý do điều động.',
+        error: 'Vui lòng nhập lý do điều động.',
       });
     }
 

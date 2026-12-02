@@ -1,13 +1,13 @@
 import express from 'express';
 import { pool } from './db.js';
+import { hasPermission, requirePermission } from './rbacMiddleware.js';
 
 const router = express.Router();
 const WORKSPACE_ID = 'workspace_vietsun_dong_nai_v1';
 
 // Middleware kiểm tra quyền HR / Quản lý
 function checkHrOrManagerPermission(req, res, next) {
-  const userRole = req.headers['x-user-role'] || 'HR';
-  if (!['admin', 'manager', 'hr', 'HR', 'Admin'].includes(userRole)) {
+  if (!hasPermission(req.user, ['resignation.update', 'resignation.create', 'employee.update'])) {
     return res.status(403).json({ error: 'Bạn không có quyền truy cập thông tin lý do nghỉ việc và đánh giá tái tuyển dụng.' });
   }
   next();
@@ -195,7 +195,7 @@ router.get('/work-history/by-employee/:employeeId', async (req, res) => {
 // =============================================================================
 // 3. API: THỰC HIỆN "CHO NGHỈ VIỆC" (TERMINATE WORK TURN)
 // =============================================================================
-router.post('/work-history/terminate', async (req, res) => {
+router.post('/work-history/terminate', requirePermission(['resignation.create', 'resignation.update']), async (req, res) => {
   const client = await pool.connect();
   try {
     const {
@@ -309,7 +309,7 @@ router.post('/work-history/terminate', async (req, res) => {
 // =============================================================================
 // 4. API: TÁI TUYỂN DỤNG (REHIRE) - TẠO ĐỢT LÀM VIỆC MỚI
 // =============================================================================
-router.post('/work-history/rehire', async (req, res) => {
+router.post('/work-history/rehire', requirePermission(['resignation.restore', 'employee.create']), async (req, res) => {
   const client = await pool.connect();
   try {
     const {

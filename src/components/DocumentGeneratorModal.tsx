@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { DocumentTemplate, Employee } from '../types';
 import { api } from '../api';
+import { NotificationModal } from './NotificationModal';
 
 interface DocumentGeneratorModalProps {
   isOpen: boolean;
@@ -468,11 +469,17 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
     }
   };
 
+  const [deletingTemplateTarget, setDeletingTemplateTarget] = useState<{ id: string; name: string } | null>(null);
+
   // Xóa mẫu văn bản tùy chỉnh
-  const handleDeleteTemplate = async (templateId: string, templateName: string) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa mẫu văn bản "${templateName}"?`)) {
-      return;
-    }
+  const handleDeleteTemplate = (templateId: string, templateName: string) => {
+    setDeletingTemplateTarget({ id: templateId, name: templateName });
+  };
+
+  const confirmDeleteTemplate = async () => {
+    if (!deletingTemplateTarget) return;
+    const { id: templateId, name: templateName } = deletingTemplateTarget;
+    setDeletingTemplateTarget(null);
     try {
       await api.deleteDocumentTemplate(templateId);
       setTemplates((prev) => prev.filter((t) => t.id !== templateId));
@@ -498,7 +505,7 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
     const contentHtml = editorEl.innerHTML;
     const printWindow = window.open('', '_blank', 'width=900,height=800');
     if (!printWindow) {
-      alert('Trình duyệt đã chặn cửa sổ in pop-up. Vui lòng cho phép pop-up để in.');
+      setErrorMessage('Trình duyệt đã chặn cửa sổ in pop-up. Vui lòng cho phép pop-up để in.');
       return;
     }
 
@@ -602,7 +609,7 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
 
     const printWindow = window.open('', '_blank', 'width=900,height=800');
     if (!printWindow) {
-      alert('Trình duyệt đã chặn cửa sổ in pop-up. Vui lòng cho phép pop-up để in.');
+      setErrorMessage('Trình duyệt đã chặn cửa sổ in pop-up. Vui lòng cho phép pop-up để in.');
       return;
     }
 
@@ -1551,6 +1558,21 @@ ${contentHtml}
             </div>
           </div>
         )}
+
+        <NotificationModal
+          isOpen={Boolean(deletingTemplateTarget)}
+          onClose={() => setDeletingTemplateTarget(null)}
+          type="error"
+          title="Xác nhận xóa mẫu văn bản"
+          message={
+            deletingTemplateTarget
+              ? `Bạn có chắc chắn muốn xóa mẫu văn bản "${deletingTemplateTarget.name}"?`
+              : ''
+          }
+          confirmText="Xóa mẫu"
+          cancelText="Hủy bỏ"
+          onConfirm={confirmDeleteTemplate}
+        />
       </div>
     </div>
   );

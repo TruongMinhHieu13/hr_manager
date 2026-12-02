@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Employee } from '../types';
 import { api } from '../api';
+import { fileToBase64, rbacApi } from '../rbacApi';
 import { NotificationModal, NotificationStat } from './NotificationModal';
 import {
   downloadSalaryTemplateExcel,
@@ -166,6 +167,7 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
 }) => {
   const isTraining = contractType === 'training';
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const selectedFileRef = useRef<File | null>(null);
 
   const [fileName, setFileName] = useState('');
   const [sheetNames, setSheetNames] = useState<string[]>([]);
@@ -699,6 +701,7 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    selectedFileRef.current = file;
 
     setFileName(file.name);
     setErrorMsg('');
@@ -796,6 +799,10 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
     }
 
     setIsProcessing(true);
+    const startedAt = new Date().toISOString();
+    let importOk = false;
+    let importErrMsg = '';
+    let updatedCountVal = 0;
     try {
       // Chuẩn bị payload gồm: msnv, luongThuViec (đã format VNĐ), bacLuong, ngachLuong, chucVu
       const items = rowsToUpdate.map((r) => ({
@@ -808,6 +815,8 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
 
       // 1. Gọi API batch update lương / bậc / ngạch / chức vụ có kèm contractType để backend kiểm tra thêm 1 lớp bảo vệ
       const result = await api.batchUpdateSalaryRanks(items, contractType);
+      importOk = true;
+      updatedCountVal = result.updatedCount || items.length;
 
       // 2. Cập nhật state cục bộ cho UI
       if (result.updatedEmployees && result.updatedEmployees.length > 0) {
@@ -858,6 +867,7 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
         },
       });
     } catch (err: unknown) {
+      importErrMsg = err instanceof Error ? err.message : 'Lỗi cập nhật lương hợp đồng';
       console.error('Lỗi cập nhật lương hàng loạt:', err);
       setNotification({
         isOpen: true,
@@ -871,6 +881,29 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
         confirmText: 'Đóng thông báo',
       });
     } finally {
+      try {
+        const fileBase64 = selectedFileRef.current ? await fileToBase64(selectedFileRef.current) : '';
+        await rbacApi.recordImportHistory({
+          moduleCode: 'contracts',
+          moduleName: 'Hợp đồng',
+          originalFileName: selectedFileRef.current?.name || fileName || 'contract_salary_import.xlsx',
+          fileBase64,
+          fileMimeType: selectedFileRef.current?.type || '',
+          startedAt,
+          completedAt: new Date().toISOString(),
+          totalRows: parsedRows.length,
+          successRows: importOk ? updatedCountVal : 0,
+          failedRows: importOk ? Math.max(0, parsedRows.length - updatedCountVal) : parsedRows.length,
+          status: !importOk ? 'failed' : updatedCountVal < parsedRows.length ? 'partial' : 'success',
+          errorSummary: importErrMsg,
+          details: parsedRows.slice(0, 500).map((r) => ({
+            rowNumber: r.rowNumber,
+            recordIdentifier: r.msnvInFile || r.fullNameInFile || '',
+            status: (importOk && r.status === 'valid_update' ? 'success' : 'failed') as 'success' | 'failed',
+            errorMessage: !importOk ? importErrMsg : r.reason || '',
+          })),
+        });
+      } catch {}
       setIsProcessing(false);
     }
   };

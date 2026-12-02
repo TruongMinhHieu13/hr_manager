@@ -1,32 +1,23 @@
 import express from 'express';
 import { pool } from './db.js';
 import { cleanVietnameseDiacritics } from './routes.js';
+import { hasPermission, requirePermission } from './rbacMiddleware.js';
 
 const router = express.Router();
 const WORKSPACE_ID = 'workspace_vietsun_dong_nai_v1';
 
 const EXCLUDED_ONBOARDING_STATUSES = ['Không còn nhu cầu', 'Không phù hợp', 'Đã hủy'];
 
-function getUserRole(req) {
-  const raw = (req.headers['x-user-role'] || 'admin').toString().trim().toLowerCase();
-  if (['admin', 'hr', 'user', 'manager'].includes(raw)) return raw;
-  return 'user';
-}
-
 function getActorName(req, bodyActor) {
+  if (req.user?.fullName) return req.user.fullName;
+  if (req.user?.username) return req.user.username;
   const fromBody = (bodyActor || '').toString().trim();
   if (fromBody) return fromBody;
-  const fromHeader = (req.headers['x-user-name'] || '').toString().trim();
-  if (fromHeader) return fromHeader;
-  const role = getUserRole(req);
-  if (role === 'admin') return 'Admin HR';
-  if (role === 'hr') return 'Nhân sự (HR)';
   return 'Người dùng';
 }
 
 function requireHrOrAdmin(req, res, next) {
-  const role = getUserRole(req);
-  if (!['admin', 'hr', 'manager'].includes(role)) {
+  if (!hasPermission(req.user, ['training_plan.create', 'training_plan.update', 'training_plan.delete', 'training_plan.manage'])) {
     return res.status(403).json({
       success: false,
       error: 'Bạn không có quyền quản lý kế hoạch đào tạo.',
@@ -84,7 +75,7 @@ const PLAN_STATS_SELECT = `
 // =============================================================================
 // 1. DANH SÁCH KẾ HOẠCH ĐÀO TẠO (THỐNG KÊ TRỰC TIẾP TỪ HỘI NHẬP NHÂN SỰ)
 // =============================================================================
-router.get('/training-plans', async (req, res) => {
+router.get('/training-plans', requirePermission('training_plan.view'), async (req, res) => {
   try {
     const { search = '', status = '' } = req.query;
     const conditions = [];
@@ -136,7 +127,7 @@ router.get('/training-plans', async (req, res) => {
 // =============================================================================
 // 2. CHI TIẾT KẾ HOẠCH ĐÀO TẠO + DANH SÁCH ỨNG VIÊN THUỘC KẾ HOẠCH
 // =============================================================================
-router.get('/training-plans/:id', async (req, res) => {
+router.get('/training-plans/:id', requirePermission('training_plan.view'), async (req, res) => {
   try {
     const { id } = req.params;
     const planRes = await pool.query(
@@ -189,7 +180,7 @@ router.get('/training-plans/:id', async (req, res) => {
 // =============================================================================
 // 3. TẠO MỚI KẾ HOẠCH ĐÀO TẠO
 // =============================================================================
-router.post('/training-plans', requireHrOrAdmin, async (req, res) => {
+router.post('/training-plans', requirePermission('training_plan.create'), async (req, res) => {
   try {
     const body = req.body || {};
     const name = cleanVietnameseDiacritics((body.name || '').trim()).replace(/\s+/g, ' ');
@@ -261,7 +252,7 @@ router.post('/training-plans', requireHrOrAdmin, async (req, res) => {
 // =============================================================================
 // 4. CẬP NHẬT KẾ HOẠCH ĐÀO TẠO
 // =============================================================================
-router.put('/training-plans/:id', requireHrOrAdmin, async (req, res) => {
+router.put('/training-plans/:id', requirePermission('training_plan.update'), async (req, res) => {
   try {
     const { id } = req.params;
     const body = req.body || {};
@@ -361,7 +352,7 @@ router.put('/training-plans/:id', requireHrOrAdmin, async (req, res) => {
 // =============================================================================
 // 5. XÓA KẾ HOẠCH ĐÀO TẠO
 // =============================================================================
-router.delete('/training-plans/:id', requireHrOrAdmin, async (req, res) => {
+router.delete('/training-plans/:id', requirePermission('training_plan.delete'), async (req, res) => {
   try {
     const { id } = req.params;
     const delRes = await pool.query(`DELETE FROM training_plans WHERE id = $1 RETURNING id`, [id]);
@@ -377,7 +368,7 @@ router.delete('/training-plans/:id', requireHrOrAdmin, async (req, res) => {
 // =============================================================================
 // 6. GÁN / LOẠI BỎ ỨNG VIÊN HỘI NHẬP VÀO KẾ HOẠCH ĐÀO TẠO
 // =============================================================================
-router.post('/training-plans/:id/assign-candidates', requireHrOrAdmin, async (req, res) => {
+router.post('/training-plans/:id/assign-candidates', requirePermission('training_plan.manage'), async (req, res) => {
   try {
     const { id } = req.params;
     const candidateIds = Array.isArray(req.body?.candidateIds) ? req.body.candidateIds : [];
@@ -414,7 +405,7 @@ router.post('/training-plans/:id/assign-candidates', requireHrOrAdmin, async (re
   }
 });
 
-router.post('/training-plans/:id/remove-candidate', requireHrOrAdmin, async (req, res) => {
+router.post('/training-plans/:id/remove-candidate', requirePermission('training_plan.manage'), async (req, res) => {
   try {
     const { id } = req.params;
     const candidateId = (req.body?.candidateId || '').toString().trim();
@@ -451,7 +442,7 @@ router.post('/training-plans/:id/remove-candidate', requireHrOrAdmin, async (req
 // =============================================================================
 // 7. TRIỂN KHAI KẾ HOẠCH HỘI NHẬP -> CHUYỂN TOÀN BỘ ỨNG VIÊN CHỜ THÀNH NHÂN VIÊN
 // =============================================================================
-router.post('/training-plans/:id/deploy', requireHrOrAdmin, async (req, res) => {
+router.post('/training-plans/:id/deploy', requirePermission('training_plan.manage'), async (req, res) => {
   const client = await pool.connect();
   try {
     const { id } = req.params;

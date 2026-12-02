@@ -40,6 +40,7 @@ import {
 import { api } from '../api';
 import { AppointmentFormModal } from './AppointmentFormModal';
 import { AppointmentDetailModal, getMovementStatusBadge } from './AppointmentDetailModal';
+import { NotificationModal } from './NotificationModal';
 
 interface AppointmentManagementViewProps {
   activeSubMode: 'personnel_movements' | 'movement_histories' | 'appointments' | 'dismissals' | 'position_histories';
@@ -190,11 +191,22 @@ export const AppointmentManagementView: React.FC<AppointmentManagementViewProps>
     }
   };
 
-  const handleQuickCancel = async (dec: AppointmentDecision) => {
-    const cancelReason = window.prompt(`Nhập lý do hủy quyết định của ${dec.fullName} (nếu có):`);
-    if (cancelReason === null) return;
+  const [cancelTarget, setCancelTarget] = useState<AppointmentDecision | null>(null);
+  const [cancelReasonInput, setCancelReasonInput] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<AppointmentDecision | null>(null);
+
+  const handleQuickCancel = (dec: AppointmentDecision) => {
+    setCancelReasonInput('');
+    setCancelTarget(dec);
+  };
+
+  const confirmQuickCancel = async () => {
+    if (!cancelTarget) return;
+    const dec = cancelTarget;
+    const reason = cancelReasonInput;
+    setCancelTarget(null);
     try {
-      const res = await api.cancelAppointment(dec.id, cancelReason, userRole);
+      const res = await api.cancelAppointment(dec.id, reason, userRole);
       showToast('success', res.message);
       await loadData();
     } catch (err: any) {
@@ -202,16 +214,18 @@ export const AppointmentManagementView: React.FC<AppointmentManagementViewProps>
     }
   };
 
-  const handleDelete = async (dec: AppointmentDecision) => {
+  const handleDelete = (dec: AppointmentDecision) => {
     if (!canDelete) {
       showToast('error', 'Bạn không có quyền xóa biến động nhân sự.');
       return;
     }
-    const confirmed = window.confirm(
-      `Bạn có chắc chắn muốn xóa biến động "${MOVEMENT_BADGE[dec.decisionType]?.label}" của ${dec.fullName}?\nHệ thống sẽ tự động đồng bộ lại hồ sơ nhân sự.`
-    );
-    if (!confirmed) return;
+    setDeleteTarget(dec);
+  };
 
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    const dec = deleteTarget;
+    setDeleteTarget(null);
     try {
       await api.deleteAppointment(dec.id, userRole);
       showToast('success', 'Đã xóa biến động nhân sự.');
@@ -864,6 +878,36 @@ export const AppointmentManagementView: React.FC<AppointmentManagementViewProps>
         userRole={userRole}
         onClose={() => setDetailDecision(null)}
         onActionSuccess={handleSaved}
+      />
+
+      <NotificationModal
+        isOpen={Boolean(cancelTarget)}
+        onClose={() => setCancelTarget(null)}
+        type="warning"
+        title="Xác nhận hủy quyết định"
+        message={cancelTarget ? `Nhập lý do hủy quyết định của ${cancelTarget.fullName} (nếu có):` : ''}
+        inputLabel="Lý do hủy"
+        inputPlaceholder="Nhập lý do hủy quyết định..."
+        inputValue={cancelReasonInput}
+        onInputChange={setCancelReasonInput}
+        confirmText="Xác nhận hủy QĐ"
+        cancelText="Đóng"
+        onConfirm={confirmQuickCancel}
+      />
+
+      <NotificationModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        type="error"
+        title="Xác nhận xóa biến động nhân sự"
+        message={
+          deleteTarget
+            ? `Bạn có chắc chắn muốn xóa biến động "${MOVEMENT_BADGE[deleteTarget.decisionType]?.label}" của ${deleteTarget.fullName}? Hệ thống sẽ tự động đồng bộ lại hồ sơ nhân sự.`
+            : ''
+        }
+        confirmText="Xóa biến động"
+        cancelText="Hủy bỏ"
+        onConfirm={confirmDelete}
       />
     </div>
   );
