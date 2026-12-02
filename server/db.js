@@ -1172,7 +1172,7 @@ export async function initTables() {
           ('doc_bangcap', 'BANG_CAP', 'Bằng cấp / Chứng chỉ chuyên môn', false, 6, true, 'workspace_vietsun_dong_nai_v1'),
           ('doc_cutru', 'XAC_NHAN_CU_TRU', 'Xác nhận thông tin cư trú (CT07)', false, 7, true, 'workspace_vietsun_dong_nai_v1'),
           ('doc_bhxh', 'SO_BHXH', 'Sổ BHXH / Mã số BHXH (nếu có)', false, 8, true, 'workspace_vietsun_dong_nai_v1')
-        ON CONFLICT (code) DO NOTHING;
+        ON CONFLICT DO NOTHING;
       `);
     }
 
