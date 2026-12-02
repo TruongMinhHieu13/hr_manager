@@ -44,7 +44,7 @@ export async function initUniformTables(client) {
         ('ucat_bo', 'BO', 'Bộ đồng phục', 'Bộ quần áo đồng phục sản xuất / bảo vệ', 3, 'active'),
         ('ucat_giay', 'GIAY', 'Giày / Dép bảo hộ', 'Giày bảo hộ, giày công sở, dép phòng sạch', 4, 'active'),
         ('ucat_mu', 'MU', 'Mũ / Phụ kiện', 'Mũ bảo hộ, nón kết, thẻ tên, dây đeo', 5, 'active')
-      ON CONFLICT (code) DO NOTHING;
+      ON CONFLICT DO NOTHING;
     `);
   }
 

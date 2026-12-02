@@ -32,8 +32,9 @@ ENV PORT=5000
 COPY package*.json ./
 RUN npm install --omit=dev && npm cache clean --force
 
-# Sao chép mã nguồn backend
+# Sao chép mã nguồn backend và file SQL khởi tạo database
 COPY server/ ./server/
+COPY database/ ./database/
 
 # Sao chép tài nguyên tĩnh (assets, templates mẫu)
 COPY public/ ./public/

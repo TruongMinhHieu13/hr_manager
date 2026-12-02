@@ -130,6 +130,7 @@ export async function initRbacTablesAndSeed() {
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_users_username ON users(username);
       CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
       CREATE INDEX IF NOT EXISTS idx_users_employee_id ON users(employee_id);
       CREATE INDEX IF NOT EXISTS idx_users_status ON users(status);
@@ -147,6 +148,7 @@ export async function initRbacTablesAndSeed() {
         revoked_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_user_sessions_token_hash ON user_sessions(token_hash);
       CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_user_sessions_token ON user_sessions(token_hash);
       CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions(expires_at);
@@ -165,6 +167,7 @@ export async function initRbacTablesAndSeed() {
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_roles_code ON roles(code);
       CREATE INDEX IF NOT EXISTS idx_roles_code ON roles(code);
       CREATE INDEX IF NOT EXISTS idx_roles_status ON roles(status);
     `);
@@ -184,6 +187,7 @@ export async function initRbacTablesAndSeed() {
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_permissions_code ON permissions(code);
       CREATE INDEX IF NOT EXISTS idx_permissions_module ON permissions(module_code);
       CREATE INDEX IF NOT EXISTS idx_permissions_code ON permissions(code);
     `);
@@ -197,6 +201,7 @@ export async function initRbacTablesAndSeed() {
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(role_id, permission_id)
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_role_permissions_pair ON role_permissions(role_id, permission_id);
       CREATE INDEX IF NOT EXISTS idx_role_permissions_role ON role_permissions(role_id);
       CREATE INDEX IF NOT EXISTS idx_role_permissions_perm ON role_permissions(permission_id);
     `);
@@ -211,6 +216,7 @@ export async function initRbacTablesAndSeed() {
         assigned_by VARCHAR(100) DEFAULT '',
         UNIQUE(user_id, role_id)
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_user_roles_pair ON user_roles(user_id, role_id);
       CREATE INDEX IF NOT EXISTS idx_user_roles_user ON user_roles(user_id);
       CREATE INDEX IF NOT EXISTS idx_user_roles_role ON user_roles(role_id);
     `);
@@ -225,12 +231,14 @@ export async function initRbacTablesAndSeed() {
         order_index INT DEFAULT 0,
         status VARCHAR(30) DEFAULT 'active'
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_system_menus_code ON system_menus(code);
       CREATE TABLE IF NOT EXISTS menu_permissions (
         id VARCHAR(100) PRIMARY KEY,
         menu_code VARCHAR(100) NOT NULL REFERENCES system_menus(code) ON DELETE CASCADE,
         permission_code VARCHAR(120) NOT NULL REFERENCES permissions(code) ON DELETE CASCADE,
         UNIQUE(menu_code, permission_code)
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_menu_permissions_pair ON menu_permissions(menu_code, permission_code);
     `);
 
     // 8. import_histories & import_history_details
@@ -264,6 +272,7 @@ export async function initRbacTablesAndSeed() {
         deletion_reason TEXT DEFAULT '',
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_import_histories_code ON import_histories(import_code);
       CREATE INDEX IF NOT EXISTS idx_import_histories_module ON import_histories(module_code);
       CREATE INDEX IF NOT EXISTS idx_import_histories_status ON import_histories(status);
       CREATE INDEX IF NOT EXISTS idx_import_histories_created ON import_histories(created_at DESC);
