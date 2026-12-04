@@ -26,6 +26,7 @@ export const COMMON_VARIABLES = [
   '#Chức vụ#',
   '#Phòng ban#',
   '#Số hợp đồng#',
+  '#Ngày ký HĐ#',
   '#Từ ngày#',
   '#Đến ngày#',
   '#Lương thử việc#',
@@ -61,6 +62,8 @@ export const SYSTEM_VARIABLES: VariableDefinition[] = [
   { code: '#Loại HĐ#', label: 'Loại hợp đồng (Mã viết tắt)', example: 'HĐTV / HĐXĐTH', category: 'Hợp đồng & Lương' },
   { code: '#Loại HĐ đầy đủ#', label: 'Tên loại hợp đồng đầy đủ', example: 'Hợp đồng xác định thời hạn', category: 'Hợp đồng & Lương' },
   { code: '#Thời hạn#', label: 'Thời hạn hợp đồng', example: '60 ngày / 12 tháng', category: 'Hợp đồng & Lương' },
+  { code: '#Ngày ký HĐ#', label: 'Ngày ký hợp đồng (Mặc định ngày vào)', example: '01/12/2026', category: 'Hợp đồng & Lương' },
+  { code: '#Ngày ký văn bản#', label: 'Ngày ký HĐ dạng văn bản (ngày ... tháng ... năm ...)', example: 'ngày 01 tháng 12 năm 2026', category: 'Hợp đồng & Lương' },
   { code: '#Từ ngày#', label: 'Ngày bắt đầu hợp đồng', example: '01/01/2025', category: 'Hợp đồng & Lương' },
   { code: '#Đến ngày#', label: 'Ngày kết thúc hợp đồng', example: '31/12/2025', category: 'Hợp đồng & Lương' },
   { code: '#Lương thử việc#', label: 'Mức lương thử việc', example: '6.200.000', category: 'Hợp đồng & Lương' },
@@ -84,6 +87,33 @@ export const SYSTEM_VARIABLES: VariableDefinition[] = [
   { code: '#Ngày nghỉ việc#', label: 'Ngày nghỉ việc / hiệu lực QĐ', example: '24/10/2026', category: 'Thời gian & Văn bản' },
   { code: '#Lý do nghỉ việc#', label: 'Lý do chấm dứt hợp đồng', example: 'Duyệt theo đơn', category: 'Thời gian & Văn bản' },
 ];
+
+/**
+ * Phân tích chuỗi ngày (DD/MM/YYYY, YYYY-MM-DD, hoặc "ngày ... tháng ... năm ...") thành { d, m, y }
+ */
+export function parseVietnameseDateParts(
+  dateRaw?: string
+): { d: string; m: string; y: string } | null {
+  const s = (dateRaw || '').trim();
+  if (!s) return null;
+
+  const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})/);
+  if (dmy) {
+    return { d: dmy[1].padStart(2, '0'), m: dmy[2].padStart(2, '0'), y: dmy[3] };
+  }
+
+  const ymd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  if (ymd) {
+    return { d: ymd[3].padStart(2, '0'), m: ymd[2].padStart(2, '0'), y: ymd[1] };
+  }
+
+  const vnText = s.match(/ngày\s+(\d{1,2})\s+tháng\s+(\d{1,2})\s+năm\s+(\d{4})/i);
+  if (vnText) {
+    return { d: vnText[1].padStart(2, '0'), m: vnText[2].padStart(2, '0'), y: vnText[3] };
+  }
+
+  return null;
+}
 
 /**
  * Chuẩn hóa dấu tiếng Việt NFC & sửa lỗi gõ tách rời
@@ -158,8 +188,18 @@ function formatFullContractType(loaiHd?: string): string {
 }
 
 /**
+ * Lấy số hợp đồng từ 4 ký tự cuối của MSNV (giữ nguyên cả số 0 ở đầu, ví dụ 90993 -> 0993).
+ */
+export function getContractNumberFromMsnv(msnv?: string | null): string {
+  const clean = String(msnv || '').trim();
+  if (!clean) return '';
+  if (clean.length >= 4) return clean.slice(-4);
+  return clean.padStart(4, '0');
+}
+
+/**
  * Xây dựng bảng từ điển thay thế biến cho một nhân viên cụ thể
- * Hỗ trợ overrides để ghi đè các biến cụ thể (ví dụ: #Số hợp đồng# tự động tăng dần)
+ * Hỗ trợ overrides để ghi đè các biến cụ thể (ví dụ: #Số hợp đồng#)
  */
 export function buildEmployeeReplacements(
   emp: Employee,
@@ -242,13 +282,19 @@ export function buildEmployeeReplacements(
   }
 
   const joinDateVal = emp.ngayVao || emp.joinDate || '';
-  // Ưu tiên số hợp đồng từ overrides (số tự động tăng dần mới), nếu không mới fallback về emp.soHd hoặc msnv
+  const signDateVal = emp.ngayKyHopDong || joinDateVal || emp.tuNgay || '';
+  const signDateParts = parseVietnameseDateParts(signDateVal);
+  const signDateTextVal = signDateParts
+    ? `ngày ${signDateParts.d} tháng ${signDateParts.m} năm ${signDateParts.y}`
+    : `ngày ${dayStr} tháng ${monthStr} năm ${yearStr}`;
+  // Ưu tiên số hợp đồng từ overrides, mặc định lấy 4 số cuối của MSNV (giữ cả số 0), sau đó mới fallback về emp.soHd
   const overrideContractNumber =
     overrides?.['#Số hợp đồng#'] ||
     overrides?.['#Số HĐ#'] ||
     overrides?.contractNumber ||
     overrides?.soHd;
-  const contractNumVal = overrideContractNumber || emp.soHd || emp.msnv || '01';
+  const msnvContractNumber = getContractNumberFromMsnv(emp.msnv);
+  const contractNumVal = overrideContractNumber || msnvContractNumber || emp.soHd || '01';
   // Bắt buộc: Họ tên viết hoa toàn bộ, Thời hạn viết thường hết
   const upperFullName = (emp.fullName || '').trim().toUpperCase();
   const lowerThoiHan = (emp.thoiHan || '').trim().toLowerCase();
@@ -316,7 +362,12 @@ export function buildEmployeeReplacements(
 
     // Biến Phụ lục hợp đồng (Cũ -> Mới)
     '#Số phụ lục#': String(emp.extraData?.soPhuLuc || `PL-${contractNumVal}`),
-    '#Ngày ký HĐ#': emp.ngayKyHopDong || emp.tuNgay || joinDateVal,
+    '#Ngày ký HĐ#': signDateVal,
+    '#Ngày ký#': signDateVal,
+    '#Ngày ký văn bản#': signDateTextVal,
+    '{{ngayKyHopDong}}': signDateVal,
+    '{ngay_ky}': signDateVal,
+    '{ngay_ky_hd}': signDateVal,
     '#Ngày hiệu lực#': String(emp.extraData?.ngayHieuLuc || emp.tuNgay || ''),
     '#Lương cũ#': formatMoneyVnd(String(emp.extraData?.luongCu ?? emp.luongThuViec ?? '')),
     '#Lương mới#': formatMoneyVnd(String(emp.extraData?.luongMoi ?? emp.luongChinhThuc ?? '')),
@@ -461,8 +512,45 @@ export function buildEmployeeReplacements(
 }
 
 /**
+ * Chuẩn hóa các dòng dùng nhiều khoảng trắng (&nbsp; / space) để căn 2 cột
+ * thành khối 2 cột thẳng hàng (min-width: 56%) để luôn đều khi trộn dữ liệu dài/ngắn.
+ */
+export function normalizeAlignedColumns(html: string): string {
+  if (!html || typeof DOMParser === 'undefined') return html;
+  try {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(html, 'text/html');
+    const blocks = doc.body.querySelectorAll<HTMLElement>('div, p');
+    const gapRegex = /(?:&nbsp;|\u00A0|\s){8,}/;
+
+    blocks.forEach((el) => {
+      if (el.querySelector('div, p, table')) return;
+      const inner = el.innerHTML;
+      const match = gapRegex.exec(inner);
+      if (!match || match.index === undefined) return;
+
+      const leftHtml = inner.slice(0, match.index).replace(/(?:&nbsp;|\u00A0|\s)+$/g, '');
+      const rightHtml = inner.slice(match.index + match[0].length).replace(/^(?:&nbsp;|\u00A0|\s)+/g, '');
+
+      const leftText = leftHtml.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+      const rightText = rightHtml.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim();
+      if (!leftText || !rightText) return;
+
+      el.innerHTML = `<span style="display: flex; justify-content: space-between; align-items: baseline; gap: 12pt; width: 100%;"><span>${leftHtml}</span><span style="text-align: right; flex-shrink: 0;">${rightHtml}</span></span>`;
+      if (el.style.textAlign === 'justify') {
+        el.style.textAlign = 'left';
+      }
+    });
+
+    return doc.body.innerHTML;
+  } catch {
+    return html;
+  }
+}
+
+/**
  * Trộn dữ liệu nhân viên vào nội dung văn bản HTML
- * Hỗ trợ overrides để ghi đè số hợp đồng tự động tăng dần hoặc các thông số tùy chỉnh
+ * Hỗ trợ overrides để ghi đè số hợp đồng hoặc các thông số tùy chỉnh
  */
 export function mergeEmployeeData(
   templateHtml: string,
@@ -483,11 +571,51 @@ export function mergeEmployeeData(
     result = result.split(key).join(value);
   }
 
-  // Thay thế các ngày tháng dấu chấm lửng "ngày ... tháng ... năm 202x" bằng ngày hiện tại
+  // Thay thế các ngày tháng dấu chấm lửng "ngày ... tháng ... năm 202x" bằng ngày văn bản (hoặc ngày hiện tại)
+  const docDateText = replacements['#Hôm nay#'] || `ngày ${dayStr} tháng ${monthStr} năm ${yearStr}`;
   result = result.replace(
     /ngày\s*\.\.\.\s*tháng\s*\.\.\.\s*năm\s*202\d/gi,
-    `ngày ${dayStr} tháng ${monthStr} năm ${yearStr}`
+    docDateText
   );
 
+  result = normalizeAlignedColumns(result);
+
   return cleanVietnameseDiacritics(result);
+}
+
+/**
+ * Tạo overrides cho mẫu hợp đồng: dùng số hợp đồng được cấp và ngày ký (mặc định là ngày vào) thay cho #Hôm nay#
+ */
+export function buildContractDocumentOverrides(
+  emp: Employee,
+  contractNumber: string
+): Record<string, string> {
+  const overrides: Record<string, string> = {
+    '#Số hợp đồng#': contractNumber,
+    '#Số HĐ#': contractNumber,
+    '{{soHopDong}}': contractNumber,
+    '{so_hd}': contractNumber,
+  };
+
+  const signDateRaw = (
+    emp.ngayKyHopDong ||
+    emp.ngayVao ||
+    emp.joinDate ||
+    emp.tuNgay ||
+    ''
+  ).trim();
+
+  const parsed = parseVietnameseDateParts(signDateRaw);
+  if (parsed) {
+    const { d, m, y } = parsed;
+    overrides['#Hôm nay#'] = `ngày ${d} tháng ${m} năm ${y}`;
+    overrides['#Ngày#'] = d;
+    overrides['#Tháng#'] = m;
+    overrides['#Năm#'] = y;
+    overrides['#Ngày hiện tại#'] = d;
+    overrides['#Tháng hiện tại#'] = m;
+    overrides['#Năm hiện tại#'] = y;
+  }
+
+  return overrides;
 }

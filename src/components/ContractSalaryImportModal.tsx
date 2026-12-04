@@ -22,6 +22,8 @@ import { NotificationModal, NotificationStat } from './NotificationModal';
 import {
   downloadSalaryTemplateExcel,
   downloadSalaryTemplateCsv,
+  downloadFixedTermTemplateExcel,
+  downloadFixedTermTemplateCsv,
 } from '../utils/salaryTemplate';
 
 export interface ContractSalaryImportModalProps {
@@ -29,7 +31,7 @@ export interface ContractSalaryImportModalProps {
   onClose: () => void;
   employees: Employee[];
   contractEmployees?: Employee[];
-  contractType?: 'probation' | 'training';
+  contractType?: 'probation' | 'training' | 'fixed_term';
   onUpdateEmployee?: (id: string, updates: Partial<Employee>) => Promise<unknown>;
   onBatchUpdateEmployees?: (updatedList: Employee[]) => void;
   onRefreshData?: () => Promise<void>;
@@ -166,6 +168,7 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
   onRefreshData,
 }) => {
   const isTraining = contractType === 'training';
+  const isFixedTerm = contractType === 'fixed_term';
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectedFileRef = useRef<File | null>(null);
 
@@ -250,6 +253,15 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
           if (contractType === 'training') {
             return loai === 'HĐĐT' || loai === 'HDDT' || loai.includes('ĐÀO TẠO') || loai.includes('DAO TAO');
           }
+          if (contractType === 'fixed_term') {
+            return (
+              loai === 'HĐXĐTH' ||
+              loai === 'HDXDTH' ||
+              ((loai.includes('XÁC ĐỊNH THỜI HẠN') || loai.includes('XAC DINH THOI HAN')) &&
+                !loai.includes('KHÔNG') &&
+                !loai.includes('KHONG'))
+            );
+          }
           return loai === 'HĐTV' || loai === 'HDTV' || loai.includes('THỬ VIỆC') || loai.includes('THU VIEC');
         });
 
@@ -329,7 +341,7 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
       let hasNgachChange = false;
       let hasChucVuChange = false;
 
-      const contractLabel = isTraining ? 'HĐ đào tạo (HĐĐT)' : 'HĐ thử việc (HĐTV)';
+      const contractLabel = isTraining ? 'HĐ đào tạo (HĐĐT)' : isFixedTerm ? 'HĐLĐ xác định thời hạn (HĐXĐTH)' : 'HĐ thử việc (HĐTV)';
 
       if (matchedContract) {
         // Thuộc danh sách hợp đồng hiện tại
@@ -343,7 +355,11 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
           statusMessage = `Khớp nhân viên trong danh sách (${matchedContract.loaiHd || contractLabel}) - Sẵn sàng cập nhật`;
           isSelected = true;
 
-          const currentSalary = formatSalaryVnd(matchedContract.luongThuViec || '');
+          const currentSalary = formatSalaryVnd(
+            isFixedTerm
+              ? matchedContract.luongChinhThuc || matchedContract.luongThuViec || ''
+              : matchedContract.luongThuViec || ''
+          );
           const currentBac = (matchedContract.bacLuong || '').trim();
           const currentNgach = (matchedContract.ngachLuong || '').trim();
           const currentChucVu = (matchedContract.chucVu || '').trim();
@@ -503,8 +519,10 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
       );
     }
 
-    // 5. TÌM CỘT CHỨC VỤ: ưu tiên tìm "chuc vu", fallback sang cột 37 (AL)
-    let colChucVu = findCol((s) => s === 'chuc vu' || s.startsWith('chuc vu'));
+    // 5. TÌM CỘT CHỨC VỤ: ưu tiên tìm "chuc vu" hoặc "chuc danh", fallback sang cột 37 (AL)
+    let colChucVu = findCol(
+      (s) => s === 'chuc vu' || s.startsWith('chuc vu') || s === 'chuc danh' || s.startsWith('chuc danh')
+    );
     if (colChucVu === -1 && maxScanC >= 37) {
       if ((colTokens[37] || []).some((s) => s.includes('chuc'))) {
         colChucVu = 37;
@@ -538,9 +556,18 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
       return;
     }
 
-    // Xác định dòng bắt đầu dữ liệu
-    let dataStartRow = 1;
-    for (let r = 0; r <= Math.min(range.e.r, 20); r++) {
+    // Xác định dòng bắt đầu dữ liệu (bỏ qua dòng tiêu đề, dòng đánh số cột 1..41, và dòng mã cột nếu có)
+    let headerMsnvRow = -1;
+    for (let r = 0; r <= Math.min(range.e.r, 15); r++) {
+      const msnvNorm = stripViAccents(readCellText(ws, r, colMsnv));
+      if (msnvNorm === 'msnv' || msnvNorm === 'ma nv' || msnvNorm.includes('ma so')) {
+        headerMsnvRow = r;
+        break;
+      }
+    }
+
+    let dataStartRow = headerMsnvRow >= 0 ? headerMsnvRow + 1 : 1;
+    for (let r = dataStartRow; r <= Math.min(range.e.r, 20); r++) {
       const msnvVal = readCellText(ws, r, colMsnv);
       const msnvNorm = stripViAccents(msnvVal);
       if (
@@ -549,7 +576,9 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
         !msnvNorm.startsWith('manh') &&
         !msnvNorm.includes('ma so') &&
         msnvNorm !== 'nan' &&
-        msnvNorm !== 'stt'
+        msnvNorm !== 'stt' &&
+        msnvNorm !== 'no' &&
+        !(headerMsnvRow === -1 && /^\d{1,2}$/.test(msnvNorm))
       ) {
         dataStartRow = r;
         break;
@@ -559,11 +588,18 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
 
     // Xây dựng danh sách toàn bộ các cột có trong Excel để người dùng có thể chủ động chọn lại nếu muốn
     const colsList: DetectedColumnOption[] = [];
+    const headerScanStart = headerMsnvRow >= 0 ? headerMsnvRow : 0;
+    const headerScanEnd = Math.max(headerScanStart + 1, dataStartRow - 1);
     for (let c = 0; c <= maxScanC; c++) {
       const letter = XLSX.utils.encode_col(c);
-      const rawHeader1 = readCellText(ws, 0, c);
-      const rawHeader2 = readCellText(ws, 1, c);
-      let name = [rawHeader1, rawHeader2].filter(Boolean).join(' - ');
+      const headerParts: string[] = [];
+      for (let r = headerScanStart; r <= Math.min(headerScanEnd, range.e.r); r++) {
+        const val = readCellText(ws, r, c);
+        if (val && !/^(No|Tinhtrang\d*|Bophan.*|Manhanvien\d*|Column\d+)$/i.test(val)) {
+          headerParts.push(val);
+        }
+      }
+      let name = headerParts.join(' - ');
       if (!name) name = `Cột ${letter}`;
       const sample = readCellText(ws, dataStartRow, c);
       colsList.push({
@@ -910,6 +946,14 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
 
   // Tải trực tiếp file Excel / CSV mẫu nhập lương/bậc/ngạch/chức vụ (sẵn sàng tải về từ mã nguồn)
   const handleDownloadSampleFile = async (format: 'xlsx' | 'csv' = 'xlsx') => {
+    if (isFixedTerm) {
+      if (format === 'csv') {
+        downloadFixedTermTemplateCsv();
+      } else {
+        await downloadFixedTermTemplateExcel();
+      }
+      return;
+    }
     if (format === 'csv') {
       downloadSalaryTemplateCsv();
     } else {
@@ -927,14 +971,14 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
         {/* 1. MODAL HEADER */}
         <div className="px-6 py-4.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
           <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isTraining ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}`}>
+            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isTraining ? 'bg-emerald-100 text-emerald-800' : isFixedTerm ? 'bg-indigo-100 text-indigo-800' : 'bg-blue-100 text-blue-800'}`}>
               <DollarSign className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 Import Excel Cập Nhật Lương, Bậc, Ngạch
-                <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${isTraining ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}`}>
-                  {isTraining ? 'Hợp đồng đào tạo' : 'Hợp đồng thử việc'}
+                <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${isTraining ? 'bg-emerald-100 text-emerald-800' : isFixedTerm ? 'bg-indigo-100 text-indigo-800' : 'bg-blue-100 text-blue-800'}`}>
+                  {isTraining ? 'Hợp đồng đào tạo' : isFixedTerm ? 'HĐLĐ xác định thời hạn' : 'Hợp đồng thử việc'}
                 </span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1513,6 +1557,8 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
               className={`px-5 py-2 text-xs font-bold rounded-xl text-white shadow-xs transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 isTraining
                   ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : isFixedTerm
+                  ? 'bg-indigo-600 hover:bg-indigo-700'
                   : 'bg-blue-600 hover:bg-blue-700'
               }`}
             >

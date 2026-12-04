@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { Employee, RenewContractPayload } from '../types';
 import { api } from '../api';
+import { getContractNumberFromMsnv } from '../utils/documentVariables';
 import {
   CONTRACT_TYPE_OPTIONS,
   ContractTypeOption,
@@ -48,6 +49,7 @@ interface RenewContractModalProps {
       contractTypeName: string;
       startDate: string;
       endDate: string | null;
+      signDate?: string;
       contractNumber?: string;
       salary?: string;
       bacLuong?: string;
@@ -68,6 +70,7 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
   // Form State
   const [selectedContractTypeId, setSelectedContractTypeId] = useState<string>('hdld_12m');
   const [contractNumberStr, setContractNumberStr] = useState<string>('');
+  const [signDateStr, setSignDateStr] = useState<string>(''); // DD/MM/YYYY
   const [startDateStr, setStartDateStr] = useState<string>(''); // DD/MM/YYYY
   const [endDateStr, setEndDateStr] = useState<string>(''); // DD/MM/YYYY
   const [isEndDateManuallyEdited, setIsEndDateManuallyEdited] = useState<boolean>(false);
@@ -82,6 +85,7 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
   const [errors, setErrors] = useState<{
     contractType?: string;
     contractNumber?: string;
+    signDate?: string;
     startDate?: string;
     endDate?: string;
     general?: string;
@@ -96,6 +100,7 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
     contractTypeName: string;
     startDate: string;
     endDate: string | null;
+    signDate?: string;
     contractNumber?: string;
     salary?: string;
     bacLuong?: string;
@@ -103,6 +108,7 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
   } | null>(null);
 
   // Hidden native date input refs for picking
+  const signPickerRef = useRef<HTMLInputElement>(null);
   const startPickerRef = useRef<HTMLInputElement>(null);
   const endPickerRef = useRef<HTMLInputElement>(null);
 
@@ -139,6 +145,13 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
       setBacLuongStr(employee.bacLuong || '');
       setNgachLuongStr(employee.ngachLuong || '');
 
+      // Ngày ký mặc định = Ngày hết hạn hợp đồng lao động hiện tại
+      const parsedOldEnd = parseAnyDate(employee.denNgay);
+      const initialSign = parsedOldEnd
+        ? formatDateDDMMYYYY(parsedOldEnd)
+        : (employee.denNgay || '').trim() || formatDateDDMMYYYY(new Date());
+      setSignDateStr(initialSign);
+
       // Ngày bắt đầu mặc định = Ngày hết hạn hiện tại + 1 ngày
       const initialStart = calculateRenewStartDate(employee.denNgay);
       setStartDateStr(initialStart);
@@ -147,15 +160,8 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
       const initialEnd = calculateRenewEndDate(initialStart, 12);
       setEndDateStr(initialEnd);
 
-      // Tự động tải số hợp đồng tăng dần kế tiếp từ hệ thống
-      api.getNextContractNumber()
-        .then((res) => {
-          const num = typeof res === 'string' ? res : res.nextContractNumber;
-          setContractNumberStr(num || '1080');
-        })
-        .catch(() => {
-          setContractNumberStr('1080');
-        });
+      // Tự động lấy số hợp đồng theo 4 số cuối của MSNV (giữ nguyên số 0)
+      setContractNumberStr(getContractNumberFromMsnv(employee.msnv) || employee.soHd || '');
     }
   }, [isOpen, employee]);
 
@@ -186,7 +192,7 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, showPrintConfirmDialog, isSubmitting, startDateStr, endDateStr, selectedContractTypeId]);
+  }, [isOpen, showPrintConfirmDialog, isSubmitting, signDateStr, startDateStr, endDateStr, selectedContractTypeId]);
 
   if (!isOpen || !employee) return null;
 
@@ -255,6 +261,7 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
     const newErrors: {
       contractType?: string;
       contractNumber?: string;
+      signDate?: string;
       startDate?: string;
       endDate?: string;
     } = {};
@@ -265,6 +272,13 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
 
     if (!contractNumberStr.trim()) {
       newErrors.contractNumber = 'Vui lòng nhập Số hợp đồng mới.';
+    }
+
+    if (signDateStr.trim()) {
+      const parsedSign = parseAnyDate(signDateStr);
+      if (!parsedSign) {
+        newErrors.signDate = 'Ngày ký không đúng định dạng (dd/mm/yyyy).';
+      }
     }
 
     if (!startDateStr.trim()) {
@@ -313,6 +327,7 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
         duration: currentOption.durationLabel,
         startDate: startDateStr.trim(),
         endDate: isIndefinite ? null : endDateStr.trim(),
+        signDate: signDateStr.trim() || undefined,
         note: contractNote.trim(),
         contractNumber: contractNumberStr.trim() || undefined,
         salary: salaryStr.trim() || undefined,
@@ -330,6 +345,7 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
         contractTypeName: currentOption.name,
         startDate: startDateStr.trim(),
         endDate: isIndefinite ? null : endDateStr.trim(),
+        signDate: signDateStr.trim() || updatedEmp.ngayKyHopDong,
         contractNumber: updatedEmp.soHd || contractNumberStr.trim(),
         salary: updatedEmp.luongChinhThuc || salaryStr.trim() || undefined,
         bacLuong: updatedEmp.bacLuong || bacLuongStr.trim() || undefined,
@@ -528,15 +544,15 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
                   )}
                 </div>
 
-                {/* Số hợp đồng mới (tự động tăng dần) */}
+                {/* Số hợp đồng mới (theo 4 số cuối MSNV) */}
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="font-bold text-slate-800">
                       Số hợp đồng mới <span className="text-red-500">*</span>
                     </label>
                     <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                      Tự động tăng dần
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      4 số cuối MSNV
                     </span>
                   </div>
                   <div className="relative">
@@ -547,7 +563,7 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
                         setContractNumberStr(e.target.value);
                         setErrors((prev) => ({ ...prev, contractNumber: undefined, general: undefined }));
                       }}
-                      placeholder="Ví dụ: 1080"
+                      placeholder="Ví dụ: 0993"
                       disabled={isSubmitting}
                       className={`w-full px-3.5 py-2.5 font-mono-num font-bold text-xs text-blue-700 bg-white border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all ${
                         errors.contractNumber ? 'border-red-400 focus:ring-red-500' : 'border-slate-300'
@@ -558,8 +574,70 @@ export const RenewContractModal: React.FC<RenewContractModalProps> = ({
                     <p className="text-[11px] text-red-600 font-medium mt-1">{errors.contractNumber}</p>
                   )}
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Số hợp đồng được tự động điền tiếp nối theo thứ tự tăng dần ({contractNumberStr || '1080'}). Bạn có thể chỉnh sửa nếu cần.
+                    Số hợp đồng mặc định lấy 4 số cuối của MSNV ({getContractNumberFromMsnv(employee.msnv) || contractNumberStr || '0993'}). Bạn có thể chỉnh sửa nếu cần.
                   </p>
+                </div>
+
+                {/* Ngày ký hợp đồng (mặc định = Ngày hết hạn HĐ cũ) */}
+                <div>
+                  <label className="block font-bold text-slate-800 mb-1.5">
+                    Ngày ký hợp đồng
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={signDateStr}
+                      onChange={(e) => {
+                        setSignDateStr(e.target.value);
+                        setErrors((prev) => ({ ...prev, signDate: undefined }));
+                      }}
+                      placeholder="dd/mm/yyyy"
+                      disabled={isSubmitting}
+                      className={`w-full px-3.5 py-2.5 pr-10 font-mono-num text-xs bg-white border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all ${
+                        errors.signDate ? 'border-red-400 bg-red-50/20' : 'border-slate-300'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (signPickerRef.current) {
+                          if (typeof signPickerRef.current.showPicker === 'function') {
+                            signPickerRef.current.showPicker();
+                          } else {
+                            signPickerRef.current.focus();
+                          }
+                        }
+                      }}
+                      disabled={isSubmitting}
+                      className="p-1 text-slate-400 hover:text-blue-600 absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer transition-colors"
+                      title="Chọn ngày ký từ lịch"
+                    >
+                      <Calendar className="w-4 h-4" />
+                    </button>
+                    <input
+                      ref={signPickerRef}
+                      type="date"
+                      tabIndex={-1}
+                      value={dmyToYmd(signDateStr)}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          setSignDateStr(ymdToDmy(e.target.value));
+                          setErrors((prev) => ({ ...prev, signDate: undefined }));
+                        }
+                      }}
+                      className="sr-only"
+                    />
+                  </div>
+                  {errors.signDate ? (
+                    <p className="text-[11px] text-red-600 font-medium mt-1 flex items-center gap-1">
+                      <AlertCircle className="w-3 h-3 shrink-0" />
+                      {errors.signDate}
+                    </p>
+                  ) : (
+                    <p className="text-[10px] text-slate-400 mt-1">
+                      Mặc định = Ngày hết hạn hợp đồng lao động cũ ({employee.denNgay || '—'})
+                    </p>
+                  )}
                 </div>
 
                 {/* 2. Ngày bắt đầu & Ngày hết hạn mới (Grid 2 cột) */}

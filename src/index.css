@@ -14,23 +14,21 @@
   }
 
   .document-preview-paper,
-  .document-preview-paper *,
-  .document-editor-content,
-  .document-editor-content * {
-    font-family: 'Times New Roman', Times, serif !important;
+  .document-editor-content {
+    font-family: 'Times New Roman', Times, serif;
   }
 
   .document-preview-paper {
-    font-size: 13pt;
-    line-height: 1.5;
+    font-size: 12pt;
+    line-height: 1.35;
     color: #000000;
     box-sizing: border-box;
   }
 
-  /* Quy chuẩn kích cỡ chữ 13pt cho các khối nội dung văn bản */
-  .document-preview-paper [style*="font-size: 12pt"],
-  .document-preview-paper [style*="font-size:12pt"] {
-    font-size: 13pt !important;
+  .document-preview-paper table,
+  .document-editor-content table {
+    max-width: calc(100% - 1px) !important;
+    box-sizing: border-box;
   }
 
   .font-mono-num {

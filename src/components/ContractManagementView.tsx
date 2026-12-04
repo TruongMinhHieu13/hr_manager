@@ -34,12 +34,14 @@ import {
   XCircle,
   FileCheck,
   RefreshCw,
+  FilePlus2,
 } from 'lucide-react';
 import { Division, Department, SubDepartment, Employee, ContractRecord } from '../types';
 import { api } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import { ModuleImportHistoryModal } from './rbac/ModuleImportHistoryModal';
 import { DocumentGeneratorModal } from './DocumentGeneratorModal';
+import { ContractAddendumModal } from './ContractAddendumModal';
 import { TerminateContractModal } from './TerminateContractModal';
 import { ContractSalaryImportModal } from './ContractSalaryImportModal';
 import { ContractHistoryModal } from './ContractHistoryModal';
@@ -101,7 +103,7 @@ interface ContractManagementViewProps {
   onBatchUpdateEmployees?: (updatedList: Employee[]) => void;
   onRefreshData?: () => Promise<void>;
   onNavigateToEmployees?: () => void;
-  contractType?: 'probation' | 'training';
+  contractType?: 'probation' | 'training' | 'fixed_term';
 }
 
 export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
@@ -116,11 +118,14 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
   contractType = 'probation',
 }) => {
   const isTraining = contractType === 'training';
+  const isFixedTerm = contractType === 'fixed_term';
 
   // Contracts state (quản lý theo danh sách hợp đồng)
   const [contracts, setContracts] = useState<ContractRecord[]>([]);
   const [isLoadingContracts, setIsLoadingContracts] = useState<boolean>(true);
   const [contractsError, setContractsError] = useState<string | null>(null);
+  const [addendumTargets, setAddendumTargets] = useState<ContractRecord[]>([]);
+  const [docGeneratorTemplateHint, setDocGeneratorTemplateHint] = useState<string | undefined>(undefined);
 
   const loadContracts = useCallback(async () => {
     setIsLoadingContracts(true);
@@ -157,11 +162,13 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
   const [savingSalaryIds, setSavingSalaryIds] = useState<Set<string>>(new Set());
   const [savedSuccessIds, setSavedSuccessIds] = useState<Set<string>>(new Set());
 
-  // Modal Nhập Lương + Bậc + Ngạch cho 1 hợp đồng
+  // Modal Nhập Lương + Bậc + Ngạch + Ngày ký cho 1 hợp đồng
   const [editingContract, setEditingContract] = useState<ContractRecord | null>(null);
   const [modalSalary, setModalSalary] = useState('');
   const [modalBac, setModalBac] = useState('');
   const [modalNgach, setModalNgach] = useState('');
+  const [modalSignDate, setModalSignDate] = useState('');
+  const [initialModalSignDate, setInitialModalSignDate] = useState('');
   const [isSavingSalaryModal, setIsSavingSalaryModal] = useState(false);
 
   // Batch salary modal state
@@ -253,7 +260,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
         department: c.department || '',
         chucVu: c.position || '',
         soHd: c.contractNumber || '',
-        loaiHd: c.contractType || (isTraining ? 'HĐĐT' : 'HĐTV'),
+        loaiHd: c.contractType || (isTraining ? 'HĐĐT' : isFixedTerm ? 'HĐXĐTH' : 'HĐTV'),
         thoiHan: c.duration || '',
         tuNgay: c.startDate || '',
         denNgay: c.endDate || '',
@@ -270,7 +277,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
         ownerId: c.ownerId || '',
       };
     },
-    [employeeMap, isTraining]
+    [employeeMap, isTraining, isFixedTerm]
   );
 
   const handleTerminateContract = async (updates: {
@@ -295,28 +302,132 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     }
   };
 
+  // Helper kiểm tra loại hợp đồng có khớp phân hệ hiện tại (HĐĐT, HĐXĐTH hoặc HĐTV)
+  const matchesCurrentContractType = useCallback(
+    (contractTypeStr?: string) => {
+      const loai = (contractTypeStr || '').trim().toUpperCase();
+      if (isTraining) {
+        return loai === 'HĐĐT' || loai === 'HDDT' || loai.includes('ĐÀO TẠO') || loai.includes('DAO TAO');
+      }
+      if (isFixedTerm) {
+        return (
+          loai === 'HĐXĐTH' ||
+          loai === 'HDXDTH' ||
+          ((loai.includes('XÁC ĐỊNH THỜI HẠN') || loai.includes('XAC DINH THOI HAN')) &&
+            !loai.includes('KHÔNG') &&
+            !loai.includes('KHONG'))
+        );
+      }
+      return loai === 'HĐTV' || loai.includes('THỬ VIỆC') || loai.includes('THU VIEC');
+    },
+    [isTraining, isFixedTerm]
+  );
+
   // 1. Filter danh sách nhân viên HĐTV/HĐĐT (dùng cho modal Import Excel Lương)
   const contractEmployees = useMemo(() => {
     return employees.filter((emp) => {
       if (isContractTerminated(emp)) return false;
-      const loai = (emp.loaiHd || '').trim().toUpperCase();
-      if (isTraining) {
-        return loai === 'HĐĐT' || loai === 'HDDT' || loai.includes('ĐÀO TẠO') || loai.includes('DAO TAO');
-      }
-      return loai === 'HĐTV' || loai.includes('THỬ VIỆC') || loai.includes('THU VIEC');
+      return matchesCurrentContractType(emp.loaiHd);
     });
-  }, [employees, isTraining]);
+  }, [employees, matchesCurrentContractType]);
 
-  // 2. Filter danh sách hợp đồng theo loại (HĐTV hoặc HĐĐT)
+  // 2. Filter danh sách hợp đồng theo loại (HĐTV, HĐĐT hoặc HĐXĐTH) - Ẩn người đã tái ký và đã nghỉ việc
   const typeContracts = useMemo(() => {
-    return contracts.filter((c) => {
-      const loai = (c.contractType || '').trim().toUpperCase();
-      if (isTraining) {
-        return loai === 'HĐĐT' || loai === 'HDDT' || loai.includes('ĐÀO TẠO') || loai.includes('DAO TAO');
+    if (isFixedTerm) {
+      const contractsByEmployee = new Map<string, ContractRecord[]>();
+      for (const c of contracts) {
+        if (!c.employeeId) continue;
+        const statusLower = (c.status || '').trim().toLowerCase();
+        if (
+          statusLower === 'đã tái ký' ||
+          statusLower.includes('tái ký') ||
+          statusLower === 'đã thay thế' ||
+          statusLower.includes('thay thế') ||
+          statusLower === 'đã chấm dứt' ||
+          statusLower === 'chấm dứt' ||
+          statusLower === 'đã nghỉ việc' ||
+          statusLower === 'nghỉ việc'
+        ) {
+          continue;
+        }
+        const arr = contractsByEmployee.get(c.employeeId) || [];
+        arr.push(c);
+        contractsByEmployee.set(c.employeeId, arr);
       }
-      return loai === 'HĐTV' || loai.includes('THỬ VIỆC') || loai.includes('THU VIEC');
+
+      return contractEmployees.map((emp): ContractRecord => {
+        const empContracts = contractsByEmployee.get(emp.id) || [];
+        const empSoHd = (emp.soHd || '').trim();
+        const matched =
+          (empSoHd ? empContracts.find((c) => (c.contractNumber || '').trim() === empSoHd) : undefined) ||
+          empContracts[0];
+
+        if (matched) {
+          return {
+            ...matched,
+            contractType: emp.loaiHd || matched.contractType || 'HĐXĐTH',
+            contractTypeName: 'HĐLĐ xác định thời hạn',
+          };
+        }
+
+        return {
+          id: `emp_ctr_${emp.id}`,
+          employeeId: emp.id,
+          msnv: emp.msnv || '',
+          fullName: emp.fullName || '',
+          contractNumber: emp.soHd || '',
+          contractType: emp.loaiHd || 'HĐXĐTH',
+          contractTypeName: 'HĐLĐ xác định thời hạn',
+          duration: emp.thoiHan || '',
+          startDate: emp.tuNgay || emp.ngayVao || emp.joinDate || '',
+          endDate: emp.denNgay || '',
+          status: emp.trangThaiHopDong || 'Hiệu lực',
+          note: emp.ghiChuHopDong || '',
+          salary: emp.luongChinhThuc || '',
+          probationSalary: emp.luongThuViec || '',
+          bacLuong: emp.bacLuong || '',
+          ngachLuong: emp.ngachLuong || '',
+          department: emp.phongBanCon || emp.department || emp.phongBan || '',
+          position: emp.chucVu || emp.congViec || '',
+          signDate: emp.ngayKyHopDong || emp.ngayVao || emp.joinDate || emp.tuNgay || '',
+          isSigned: Boolean(emp.daKyHopDong),
+          ownerId: emp.ownerId || '',
+          photoUrl: emp.photoUrl || '',
+          employeeStatus: emp.tinhTrang || '',
+        };
+      });
+    }
+
+    return contracts.filter((c) => {
+      if (!matchesCurrentContractType(c.contractType)) return false;
+
+      const statusLower = (c.status || '').trim().toLowerCase();
+      if (
+        statusLower === 'đã tái ký' ||
+        statusLower.includes('tái ký') ||
+        statusLower === 'đã chấm dứt' ||
+        statusLower === 'chấm dứt' ||
+        statusLower === 'đã nghỉ việc' ||
+        statusLower === 'nghỉ việc'
+      ) {
+        return false;
+      }
+
+      if (isContractTerminated({ tinhTrang: c.employeeStatus })) {
+        return false;
+      }
+
+      const emp = employeeMap.get(c.employeeId);
+      if (emp) {
+        if (isContractTerminated(emp)) return false;
+        if ((emp.loaiHd || '').trim() && !matchesCurrentContractType(emp.loaiHd)) {
+          return false;
+        }
+      }
+
+      return true;
     });
-  }, [contracts, isTraining]);
+  }, [contracts, contractEmployees, employeeMap, isFixedTerm, matchesCurrentContractType]);
 
   // Bộ lọc phòng ban theo Khối đã chọn
   const filteredDepartments = useMemo(() => {
@@ -585,9 +696,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     setSavingSalaryIds((prev) => new Set(prev).add(emp.id));
     try {
       const formattedSalary = formatSalaryDisplay(finalValue);
-      await onUpdateEmployee(emp.id, {
-        luongThuViec: formattedSalary,
-      });
+      await onUpdateEmployee(emp.id, isFixedTerm ? { luongChinhThuc: formattedSalary } : { luongThuViec: formattedSalary });
 
       // Hiển thị badge đã lưu thành công trong 2 giây
       setSavedSuccessIds((prev) => new Set(prev).add(emp.id));
@@ -609,8 +718,8 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
       setNotification({
         isOpen: true,
         type: 'error',
-        title: isTraining ? 'Lỗi cập nhật lương đào tạo' : 'Lỗi cập nhật lương thử việc',
-        message: err instanceof Error ? err.message : (isTraining ? 'Lỗi cập nhật lương đào tạo' : 'Lỗi cập nhật lương thử việc'),
+        title: isTraining ? 'Lỗi cập nhật lương đào tạo' : isFixedTerm ? 'Lỗi cập nhật lương hợp đồng' : 'Lỗi cập nhật lương thử việc',
+        message: err instanceof Error ? err.message : (isTraining ? 'Lỗi cập nhật lương đào tạo' : isFixedTerm ? 'Lỗi cập nhật lương hợp đồng' : 'Lỗi cập nhật lương thử việc'),
         confirmText: 'Đóng',
       });
     } finally {
@@ -641,10 +750,26 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     });
   };
 
-  // Mở modal nhập Lương + Bậc + Ngạch cho 1 hợp đồng
+  // Lấy ngày ký mặc định (ưu tiên ngày ký đã lưu -> ngày vào -> ngày bắt đầu)
+  const getDefaultSignDate = useCallback(
+    (contract: ContractRecord): string => {
+      const emp = employeeMap.get(contract.employeeId);
+      return (
+        (contract.signDate || '').trim() ||
+        (emp?.ngayKyHopDong || '').trim() ||
+        (emp?.ngayVao || '').trim() ||
+        (emp?.joinDate || '').trim() ||
+        (contract.startDate || '').trim() ||
+        ''
+      );
+    },
+    [employeeMap]
+  );
+
+  // Mở modal nhập Lương + Bậc + Ngạch + Ngày ký cho 1 hợp đồng
   const handleOpenSalaryModal = (contract: ContractRecord) => {
     setEditingContract(contract);
-    const rawSalary = (contract.probationSalary || contract.salary || '').trim();
+    const rawSalary = (isFixedTerm ? (contract.salary || contract.probationSalary || '') : (contract.probationSalary || contract.salary || '')).trim();
     if (rawSalary && !rawSalary.includes('%')) {
       const cleanDigits = rawSalary.replace(/\D/g, '');
       setModalSalary(cleanDigits ? Number(cleanDigits).toLocaleString('en-US') : '');
@@ -653,9 +778,12 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     }
     setModalBac(contract.bacLuong || '');
     setModalNgach(contract.ngachLuong || '');
+    const defaultSign = getDefaultSignDate(contract);
+    setModalSignDate(defaultSign);
+    setInitialModalSignDate(defaultSign);
   };
 
-  // Lưu thông tin Lương + Bậc + Ngạch từ modal
+  // Lưu thông tin Lương + Bậc + Ngạch + Ngày ký từ modal
   const handleSaveSalaryModal = async () => {
     if (!editingContract) return;
     setIsSavingSalaryModal(true);
@@ -664,30 +792,54 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
       const finalSalary = trimmed ? (formatSalaryDisplay(trimmed) || trimmed) : '';
       const bac = modalBac.trim();
       const ngach = modalNgach.trim();
+      const signDateTrimmed = modalSignDate.trim();
+      const shouldUpdateSignDate =
+        Boolean(editingContract.isSigned) || signDateTrimmed !== initialModalSignDate.trim();
 
-      const res = await api.updateContract(editingContract.id, {
-        probationSalary: finalSalary,
+      const contractUpdates: Partial<ContractRecord> = {
+        ...(isFixedTerm ? { salary: finalSalary } : { probationSalary: finalSalary }),
         bacLuong: bac,
         ngachLuong: ngach,
-      });
+      };
+      if (shouldUpdateSignDate) {
+        contractUpdates.signDate = signDateTrimmed;
+      }
+
+      const res = await api.updateContract(editingContract.id, contractUpdates);
 
       if (editingContract.status === 'Hiệu lực' && editingContract.employeeId) {
-        await api.updateProbationSalary(editingContract.employeeId, {
-          luongThuViec: finalSalary,
+        if (!isFixedTerm) {
+          await api.updateProbationSalary(editingContract.employeeId, {
+            luongThuViec: finalSalary,
+            bacLuong: bac,
+            ngachLuong: ngach,
+          }, undefined);
+        }
+        const empUpdates: Partial<Employee> = {
+          ...(isFixedTerm ? { luongChinhThuc: finalSalary } : { luongThuViec: finalSalary }),
           bacLuong: bac,
           ngachLuong: ngach,
-        }, undefined);
-        await onUpdateEmployee(editingContract.employeeId, {
-          luongThuViec: finalSalary,
-          bacLuong: bac,
-          ngachLuong: ngach,
-        });
+        };
+        if (shouldUpdateSignDate) {
+          empUpdates.ngayKyHopDong = signDateTrimmed;
+          if (signDateTrimmed) {
+            empUpdates.daKyHopDong = true;
+          }
+        }
+        await onUpdateEmployee(editingContract.employeeId, empUpdates);
       }
 
       setContracts((prev) =>
         prev.map((item) =>
           item.id === editingContract.id
-            ? { ...item, ...res.contract, probationSalary: finalSalary, bacLuong: bac, ngachLuong: ngach }
+            ? {
+                ...item,
+                ...res.contract,
+                ...(isFixedTerm ? { salary: finalSalary } : { probationSalary: finalSalary }),
+                bacLuong: bac,
+                ngachLuong: ngach,
+                ...(shouldUpdateSignDate ? { signDate: signDateTrimmed } : {}),
+              }
             : item
         )
       );
@@ -697,8 +849,8 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
       setNotification({
         isOpen: true,
         type: 'error',
-        title: 'Lỗi cập nhật Lương, Bậc, Ngạch',
-        message: err instanceof Error ? err.message : 'Lỗi cập nhật Lương, Bậc, Ngạch',
+        title: 'Lỗi cập nhật thông tin hợp đồng',
+        message: err instanceof Error ? err.message : 'Lỗi cập nhật thông tin hợp đồng',
         confirmText: 'Đóng',
       });
     } finally {
@@ -740,17 +892,25 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
 
       for (const c of selectedList) {
         const contractPayload: Partial<ContractRecord> = {};
-        if (formattedSalary !== undefined) contractPayload.probationSalary = formattedSalary;
+        if (formattedSalary !== undefined) {
+          if (isFixedTerm) contractPayload.salary = formattedSalary;
+          else contractPayload.probationSalary = formattedSalary;
+        }
         if (bac !== undefined) contractPayload.bacLuong = bac;
         if (ngach !== undefined) contractPayload.ngachLuong = ngach;
         await api.updateContract(c.id, contractPayload);
 
         if (c.status === 'Hiệu lực' && c.employeeId) {
-          const empPayload: { luongThuViec?: string; bacLuong?: string; ngachLuong?: string } = {};
-          if (formattedSalary !== undefined) empPayload.luongThuViec = formattedSalary;
+          const empPayload: { luongThuViec?: string; luongChinhThuc?: string; bacLuong?: string; ngachLuong?: string } = {};
+          if (formattedSalary !== undefined) {
+            if (isFixedTerm) empPayload.luongChinhThuc = formattedSalary;
+            else empPayload.luongThuViec = formattedSalary;
+          }
           if (bac !== undefined) empPayload.bacLuong = bac;
           if (ngach !== undefined) empPayload.ngachLuong = ngach;
-          await api.updateProbationSalary(c.employeeId, empPayload, undefined);
+          if (!isFixedTerm) {
+            await api.updateProbationSalary(c.employeeId, empPayload, undefined);
+          }
           await onUpdateEmployee(c.employeeId, empPayload);
         }
       }
@@ -793,7 +953,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
   const handleToggleSigned = async (contract: ContractRecord, isSigned: boolean) => {
     try {
       const today = new Date().toLocaleDateString('vi-VN');
-      const signDate = isSigned ? (contract.signDate || contract.startDate || today) : '';
+      const signDate = isSigned ? (getDefaultSignDate(contract) || today) : '';
 
       if (contract.id.startsWith('emp_ctr_')) {
         await api.toggleContractSigned({
@@ -841,28 +1001,38 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     if (selectedList.length === 0) return;
     try {
       const today = new Date().toLocaleDateString('vi-VN');
-      const empIdsForSync: string[] = [];
+      const empSignGroups = new Map<string, string[]>();
 
       for (const c of selectedList) {
-        const signDate = isSigned ? (c.signDate || c.startDate || today) : '';
+        const signDate = isSigned ? (getDefaultSignDate(c) || today) : '';
         if (c.id.startsWith('emp_ctr_')) {
-          empIdsForSync.push(c.employeeId);
+          const list = empSignGroups.get(signDate) || [];
+          list.push(c.employeeId);
+          empSignGroups.set(signDate, list);
         } else {
           await api.updateContract(c.id, { signDate });
           if (c.status === 'Hiệu lực' && c.employeeId) {
-            empIdsForSync.push(c.employeeId);
+            const list = empSignGroups.get(signDate) || [];
+            list.push(c.employeeId);
+            empSignGroups.set(signDate, list);
           }
         }
       }
 
-      if (empIdsForSync.length > 0) {
-        const res = await api.toggleContractSigned({
-          employeeIds: Array.from(new Set(empIdsForSync)),
-          isSigned,
-          signDate: today,
-        });
-        if (onBatchUpdateEmployees && res.updatedEmployees) {
-          const updatedMap = new Map(res.updatedEmployees.map((e) => [e.id, e]));
+      if (empSignGroups.size > 0) {
+        const allUpdatedEmployees: Employee[] = [];
+        for (const [groupSignDate, empIds] of empSignGroups.entries()) {
+          const res = await api.toggleContractSigned({
+            employeeIds: Array.from(new Set(empIds)),
+            isSigned,
+            signDate: groupSignDate,
+          });
+          if (res.updatedEmployees) {
+            allUpdatedEmployees.push(...res.updatedEmployees);
+          }
+        }
+        if (onBatchUpdateEmployees && allUpdatedEmployees.length > 0) {
+          const updatedMap = new Map(allUpdatedEmployees.map((e) => [e.id, e]));
           onBatchUpdateEmployees(employees.map((e) => updatedMap.get(e.id) || e));
         }
       }
@@ -903,8 +1073,24 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
       });
       return;
     }
+    setDocGeneratorTemplateHint(undefined);
     setGeneratorTargetEmployees(targetList);
     setIsDocGeneratorOpen(true);
+  };
+
+  // Mở modal nhập thông tin phụ lục hợp đồng (chỉ dùng cho HĐLĐXĐTH)
+  const handleOpenAddendumGenerator = (targets: ContractRecord[]) => {
+    if (targets.length === 0) {
+      setNotification({
+        isOpen: true,
+        type: 'warning',
+        title: 'Chưa chọn hợp đồng',
+        message: 'Vui lòng tích chọn ít nhất một hợp đồng để tạo phụ lục hợp đồng.',
+        confirmText: 'Đã hiểu',
+      });
+      return;
+    }
+    setAddendumTargets(targets);
   };
 
   // Xuất file Excel danh sách Hợp đồng (định dạng chuẩn VietSun)
@@ -936,7 +1122,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
       { header: 'Thời hạn', width: 14, align: 'center' as const },
       { header: 'Từ ngày', width: 14, align: 'center' as const },
       { header: 'Đến ngày', width: 14, align: 'center' as const },
-      { header: isTraining ? 'Lương / Phụ cấp đào tạo' : 'Lương thử việc', width: 22, align: 'right' as const },
+      { header: isTraining ? 'Lương / Phụ cấp đào tạo' : isFixedTerm ? 'Lương hợp đồng' : 'Lương thử việc', width: 22, align: 'right' as const },
       { header: 'Bậc lương', width: 14, align: 'center' as const },
       { header: 'Ngạch lương', width: 16, align: 'center' as const },
       { header: 'Số điện thoại', width: 16, align: 'center' as const },
@@ -951,7 +1137,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
         c.contractType || '',
         c.status || '',
         c.isSigned ? 'Đã ký' : 'Chưa ký',
-        c.signDate || '',
+        getDefaultSignDate(c),
         c.msnv || emp?.msnv || '',
         c.fullName || emp?.fullName || '',
         emp?.khoi || '',
@@ -969,10 +1155,12 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
 
     const dateTag = new Date().toISOString().slice(0, 10);
     await exportStyledExcelTable({
-      sheetName: isTraining ? 'HopDongDaoTao' : 'HopDongThuViec',
-      title: isTraining ? 'DANH SÁCH HỢP ĐỒNG ĐÀO TẠO' : 'DANH SÁCH HỢP ĐỒNG THỬ VIỆC',
+      sheetName: isTraining ? 'HopDongDaoTao' : isFixedTerm ? 'HDLDXDTH' : 'HopDongThuViec',
+      title: isTraining ? 'DANH SÁCH HỢP ĐỒNG ĐÀO TẠO' : isFixedTerm ? 'DANH SÁCH HĐLĐ XÁC ĐỊNH THỜI HẠN (HĐLĐXĐTH)' : 'DANH SÁCH HỢP ĐỒNG THỬ VIỆC',
       fileName: isTraining
         ? `Danh_Sach_Hop_Dong_Dao_Tao_${dateTag}.xlsx`
+        : isFixedTerm
+        ? `Danh_Sach_HDLDXDTH_${dateTag}.xlsx`
         : `Danh_Sach_Hop_Dong_Thu_Viec_${dateTag}.xlsx`,
       columns,
       rows,
@@ -985,19 +1173,21 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
       <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <div className={`w-10 h-10 rounded-xl ${isTraining ? 'bg-emerald-50 border border-emerald-200/60 text-emerald-700' : 'bg-blue-50 border border-blue-200/60 text-blue-700'} flex items-center justify-center`}>
+            <div className={`w-10 h-10 rounded-xl ${isTraining ? 'bg-emerald-50 border border-emerald-200/60 text-emerald-700' : isFixedTerm ? 'bg-indigo-50 border border-indigo-200/60 text-indigo-700' : 'bg-blue-50 border border-blue-200/60 text-blue-700'} flex items-center justify-center`}>
               {isTraining ? <GraduationCap className="w-5 h-5" /> : <FileText className="w-5 h-5" />}
             </div>
             <div>
               <h1 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-                {isTraining ? 'Quản Lý Hợp Đồng Đào Tạo' : 'Quản Lý Hợp Đồng Thử Việc'}
-                <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${isTraining ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-blue-100 text-blue-800 border border-blue-200'}`}>
-                  {isTraining ? 'Phân hệ HĐĐT' : 'Phân hệ HĐTV'}
+                {isTraining ? 'Quản Lý Hợp Đồng Đào Tạo' : isFixedTerm ? 'Quản Lý HĐLĐ Xác Định Thời Hạn' : 'Quản Lý Hợp Đồng Thử Việc'}
+                <span className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${isTraining ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : isFixedTerm ? 'bg-indigo-100 text-indigo-800 border border-indigo-200' : 'bg-blue-100 text-blue-800 border border-blue-200'}`}>
+                  {isTraining ? 'Phân hệ HĐĐT' : isFixedTerm ? 'Phân hệ HĐXĐTH' : 'Phân hệ HĐTV'}
                 </span>
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
                 {isTraining
                   ? 'Quản lý danh sách Hợp đồng đào tạo (HĐĐT), ưu tiên hiển thị hợp đồng vừa ký mới nhất lên đầu'
+                  : isFixedTerm
+                  ? 'Quản lý danh sách Hợp đồng lao động xác định thời hạn (HĐXĐTH), ưu tiên hiển thị hợp đồng vừa ký mới nhất lên đầu'
                   : 'Quản lý danh sách Hợp đồng thử việc (HĐTV), ưu tiên hiển thị hợp đồng vừa ký mới nhất lên đầu'}
               </p>
             </div>
@@ -1054,6 +1244,22 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
             Lịch sử Import
           </button>
 
+          {isFixedTerm && (
+            <button
+              type="button"
+              onClick={() =>
+                handleOpenAddendumGenerator(
+                  typeContracts.filter((c) => selectedContractIds.has(c.id))
+                )
+              }
+              className="px-3.5 py-2 text-xs font-semibold rounded-xl bg-violet-600 hover:bg-violet-700 text-white flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+              title="Nhập lương, bậc, ngạch, công việc mới và tạo phụ lục hợp đồng"
+            >
+              <FilePlus2 className="w-4 h-4" />
+              Tạo phụ lục {selectedContractIds.size > 0 ? `(${selectedContractIds.size})` : ''}
+            </button>
+          )}
+
           {selectedContractIds.size > 0 && (
             <>
               <button
@@ -1083,10 +1289,10 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
                     .map((c) => buildEmployeeForContract(c));
                   handleOpenDocGenerator(selectedTargets);
                 }}
-                className={`px-4 py-2 text-xs font-semibold rounded-xl ${isTraining ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-blue-600 hover:bg-blue-700'} text-white flex items-center gap-2 shadow-xs transition-colors cursor-pointer`}
+                className={`px-4 py-2 text-xs font-semibold rounded-xl ${isTraining ? 'bg-emerald-600 hover:bg-emerald-700' : isFixedTerm ? 'bg-indigo-600 hover:bg-indigo-700' : 'bg-blue-600 hover:bg-blue-700'} text-white flex items-center gap-2 shadow-xs transition-colors cursor-pointer`}
               >
                 <Printer className="w-4 h-4" />
-                {isTraining ? 'Tạo / In HĐ Đào Tạo' : 'Tạo / In HĐ Thử Việc'} ({selectedContractIds.size})
+                {isTraining ? 'Tạo / In HĐ Đào Tạo' : isFixedTerm ? 'Tạo / In HĐLĐXĐTH' : 'Tạo / In HĐ Thử Việc'} ({selectedContractIds.size})
               </button>
             </>
           )}
@@ -1108,12 +1314,12 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
               : 'border-slate-200/80 hover:border-slate-300'
           }`}
         >
-          <div className={`w-11 h-11 rounded-xl ${isTraining ? 'bg-emerald-50 border border-emerald-200/60 text-emerald-600' : 'bg-blue-50 border border-blue-200/60 text-blue-600'} flex items-center justify-center shrink-0`}>
+          <div className={`w-11 h-11 rounded-xl ${isTraining ? 'bg-emerald-50 border border-emerald-200/60 text-emerald-600' : isFixedTerm ? 'bg-indigo-50 border border-indigo-200/60 text-indigo-600' : 'bg-blue-50 border border-blue-200/60 text-blue-600'} flex items-center justify-center shrink-0`}>
             {isTraining ? <GraduationCap className="w-5 h-5" /> : <FileText className="w-5 h-5" />}
           </div>
           <div>
             <p className="text-xs font-medium text-slate-500">
-              {isTraining ? 'Tổng hợp đồng đào tạo' : 'Tổng hợp đồng thử việc'}
+              {isTraining ? 'Tổng hợp đồng đào tạo' : isFixedTerm ? 'Tổng HĐLĐXĐTH' : 'Tổng hợp đồng thử việc'}
             </p>
             <p className="text-2xl font-bold text-slate-900 mt-0.5">{contractStats.total}</p>
           </div>
@@ -1290,9 +1496,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
           >
             <option value="all">Mọi trạng thái</option>
             <option value="Hiệu lực">Hiệu lực</option>
-            <option value="Đã tái ký">Đã tái ký</option>
             <option value="Hết hiệu lực">Hết hiệu lực</option>
-            <option value="Đã chấm dứt">Đã chấm dứt</option>
           </select>
         </div>
 
@@ -1372,8 +1576,9 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
                 <th className="py-3 px-4 min-w-[200px]">Nhân viên</th>
                 <th className="py-3 px-4 min-w-[150px]">Chức vụ &amp; Công việc</th>
                 <th className="py-3 px-4 min-w-[165px]">Tình trạng ký HĐ</th>
+                <th className="py-3 px-4 min-w-[130px]">Ngày ký</th>
                 <th className="py-3 px-4 w-36">
-                  {isTraining ? 'Thời gian đào tạo' : 'Thời gian thử việc'}
+                  {isTraining ? 'Thời gian đào tạo' : isFixedTerm ? 'Thời hạn hợp đồng' : 'Thời gian thử việc'}
                 </th>
                 <th className="py-3 px-4 min-w-[240px]">
                   <div className="flex items-center gap-1.5 text-blue-700">
@@ -1387,22 +1592,26 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
             <tbody className="divide-y divide-slate-100 text-xs">
               {isLoadingContracts && contracts.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-500">
+                  <td colSpan={10} className="py-12 text-center text-slate-500">
                     <RefreshCw className="w-7 h-7 mx-auto mb-2 text-blue-500 animate-spin" />
                     <p className="font-medium">Đang tải danh sách hợp đồng...</p>
                   </td>
                 </tr>
               ) : displayedContracts.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <td colSpan={10} className="py-12 text-center text-slate-400">
                     <FileText className="w-10 h-10 mx-auto mb-2 text-slate-300 stroke-[1.5]" />
                     <p className="font-medium text-slate-500">
                       {signingFilter === 'signed'
                         ? isTraining
                           ? 'Chưa có Hợp đồng đào tạo (HĐĐT) nào đã ký phù hợp bộ lọc.'
+                          : isFixedTerm
+                          ? 'Chưa có HĐLĐ xác định thời hạn (HĐXĐTH) nào đã ký phù hợp bộ lọc.'
                           : 'Chưa có Hợp đồng thử việc (HĐTV) nào đã ký phù hợp bộ lọc.'
                         : isTraining
                         ? 'Không tìm thấy Hợp đồng đào tạo (HĐĐT) phù hợp bộ lọc.'
+                        : isFixedTerm
+                        ? 'Không tìm thấy HĐLĐ xác định thời hạn (HĐXĐTH) phù hợp bộ lọc.'
                         : 'Không tìm thấy Hợp đồng thử việc (HĐTV) phù hợp bộ lọc.'}
                     </p>
                     <p className="text-[11px] text-slate-400 mt-1">
@@ -1457,10 +1666,12 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
                               className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
                                 isTraining
                                   ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                  : isFixedTerm
+                                  ? 'bg-indigo-100 text-indigo-800 border border-indigo-200'
                                   : 'bg-amber-100 text-amber-800 border border-amber-200'
                               }`}
                             >
-                              {contract.contractType || (isTraining ? 'HĐĐT' : 'HĐTV')}
+                              {contract.contractType || (isTraining ? 'HĐĐT' : isFixedTerm ? 'HĐXĐTH' : 'HĐTV')}
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -1557,6 +1768,31 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
                             <span className="text-[10px] text-slate-400 pl-1">Chờ ký văn bản</span>
                           </div>
                         )}
+                      </td>
+
+                      {/* Ngày ký hợp đồng (mặc định là ngày vào) */}
+                      <td className="py-3 px-4">
+                        {(() => {
+                          const effectiveSignDate = getDefaultSignDate(contract);
+                          const isUsingJoinDefault = !contract.signDate && Boolean(emp?.ngayVao || emp?.joinDate);
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenSalaryModal(contract)}
+                              className="inline-flex flex-col items-start gap-0.5 px-2 py-1 rounded-lg hover:bg-blue-50/70 border border-transparent hover:border-blue-200 transition-colors cursor-pointer group text-left"
+                              title="Bấm để chỉnh sửa ngày ký"
+                            >
+                              <span className="inline-flex items-center gap-1 font-mono-num text-xs font-semibold text-slate-800">
+                                <Calendar className="w-3 h-3 text-slate-400 group-hover:text-blue-600" />
+                                <span>{effectiveSignDate || 'Chưa có'}</span>
+                                <Edit3 className="w-3 h-3 text-slate-300 group-hover:text-blue-600 transition-colors" />
+                              </span>
+                              {isUsingJoinDefault && (
+                                <span className="text-[10px] text-slate-400 pl-4">Mặc định ngày vào</span>
+                              )}
+                            </button>
+                          );
+                        })()}
                       </td>
 
                       {/* Thời gian hợp đồng (Từ ngày -> Đến ngày) */}
@@ -1872,9 +2108,24 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
               >
                 <Printer className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600" />
                 <span className="font-medium">
-                  {isTraining ? 'Tạo / In HĐ đào tạo' : 'Tạo / In HĐ thử việc'}
+                  {isTraining ? 'Tạo / In HĐ đào tạo' : isFixedTerm ? 'Tạo / In HĐLĐXĐTH' : 'Tạo / In HĐ thử việc'}
                 </span>
               </button>
+
+              {isFixedTerm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetContract = actionMenuState.contract;
+                    setActionMenuState(null);
+                    handleOpenAddendumGenerator([targetContract]);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3.5 py-2 text-slate-700 hover:bg-violet-50 hover:text-violet-700 cursor-pointer transition-colors group"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5 text-slate-400 group-hover:text-violet-600" />
+                  <span className="font-medium">Tạo phụ lục hợp đồng</span>
+                </button>
+              )}
 
               {/* THAO TÁC: Tái ký hợp đồng */}
               <button
@@ -1945,7 +2196,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-900 leading-tight">
-                    Nhập Lương + Bậc + Ngạch
+                    Cập nhật Ngày ký &amp; Lương
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {editingContract.contractNumber ? `HĐ #${editingContract.contractNumber} • ` : ''}
@@ -1972,6 +2223,8 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
                     <span>
                       {isTraining
                         ? '1. Mức lương / phụ cấp đào tạo:'
+                        : isFixedTerm
+                        ? '1. Mức lương hợp đồng:'
                         : '1. Mức lương thử việc:'}
                     </span>
                   </label>
@@ -2087,6 +2340,37 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
                   ))}
                 </div>
               </div>
+
+              {/* 4. Ngày ký hợp đồng */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                    <span>4. Ngày ký hợp đồng:</span>
+                  </label>
+                  {(() => {
+                    const emp = employeeMap.get(editingContract.employeeId);
+                    const joinDate = (emp?.ngayVao || emp?.joinDate || editingContract.startDate || '').trim();
+                    if (!joinDate) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setModalSignDate(joinDate)}
+                        className="text-[11px] text-blue-600 hover:text-blue-800 font-medium cursor-pointer"
+                      >
+                        Mặc định ngày vào ({joinDate})
+                      </button>
+                    );
+                  })()}
+                </div>
+                <input
+                  type="text"
+                  placeholder="DD/MM/YYYY"
+                  value={modalSignDate}
+                  onChange={(e) => setModalSignDate(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-amber-600 font-mono-num font-medium text-slate-900"
+                />
+              </div>
             </div>
 
             {/* Footer modal */}
@@ -2138,6 +2422,8 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
                   <label className="text-xs font-bold text-slate-700">
                     {isTraining
                       ? 'Mức lương / phụ cấp đào tạo áp dụng:'
+                      : isFixedTerm
+                      ? 'Mức lương hợp đồng áp dụng:'
                       : 'Mức lương thử việc áp dụng:'}
                   </label>
                   {batchSalaryValue && (
@@ -2244,17 +2530,26 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
         </div>
       )}
 
-      {/* 7. MODAL TẠO VĂN BẢN HỢP ĐỒNG THỬ VIỆC / ĐÀO TẠO */}
+      {/* 7. MODAL TẠO VĂN BẢN HỢP ĐỒNG THỬ VIỆC / ĐÀO TẠO / PHỤ LỤC */}
       <ErrorBoundary
         fallbackTitle="Lỗi hiển thị cửa sổ Tạo văn bản hợp đồng"
-        onReset={() => setIsDocGeneratorOpen(false)}
+        onReset={() => {
+          setIsDocGeneratorOpen(false);
+          setDocGeneratorTemplateHint(undefined);
+        }}
       >
         <DocumentGeneratorModal
           isOpen={isDocGeneratorOpen}
-          onClose={() => setIsDocGeneratorOpen(false)}
+          onClose={() => {
+            setIsDocGeneratorOpen(false);
+            setDocGeneratorTemplateHint(undefined);
+          }}
           targetEmployees={generatorTargetEmployees}
-          initialTemplateName={isTraining ? 'VSDN_HDDT' : 'VSDN_HDTV'}
-          initialCategory="Hợp đồng"
+          initialTemplateName={
+            docGeneratorTemplateHint ||
+            (isTraining ? 'VSDN_HDDT' : isFixedTerm ? 'VSDN_HDLDXDTH' : 'VSDN_HDTV')
+          }
+          initialCategory={docGeneratorTemplateHint ? undefined : 'Hợp đồng'}
           onSavedEmployees={(updatedEmployees) => {
             if (onBatchUpdateEmployees) {
               const updatedMap = new Map(updatedEmployees.map((e) => [e.id, e]));
@@ -2267,6 +2562,20 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
           }}
         />
       </ErrorBoundary>
+
+      {/* MODAL NHẬP THÔNG TIN TẠO PHỤ LỤC HỢP ĐỒNG (HĐLĐXĐTH) */}
+      <ContractAddendumModal
+        contracts={addendumTargets}
+        employeeMap={employeeMap}
+        buildEmployeeForContract={buildEmployeeForContract}
+        onClose={() => setAddendumTargets([])}
+        onProceed={(preparedEmployees) => {
+          setAddendumTargets([]);
+          setDocGeneratorTemplateHint('Phụ lục');
+          setGeneratorTargetEmployees(preparedEmployees);
+          setIsDocGeneratorOpen(true);
+        }}
+      />
 
       {/* 8. MODAL CHẤM DỨT HỢP ĐỒNG */}
       <ErrorBoundary

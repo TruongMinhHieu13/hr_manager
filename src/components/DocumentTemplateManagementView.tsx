@@ -30,6 +30,13 @@ import {
   Minimize2,
   ZoomIn,
   ZoomOut,
+  Bold,
+  Italic,
+  Underline,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  AlignJustify,
 } from 'lucide-react';
 import { DocumentTemplate, Employee } from '../types';
 import { api } from '../api';
@@ -91,11 +98,24 @@ export const DocumentTemplateManagementView: React.FC<DocumentTemplateManagement
   const [deletingTemplate, setDeletingTemplate] = useState<DocumentTemplate | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // Định dạng phông chữ & khoảng cách cho trình soạn thảo mẫu văn bản
+  const templateEditorRef = useRef<HTMLDivElement>(null);
+  const savedRangeRef = useRef<Range | null>(null);
+  const [editorSyncVersion, setEditorSyncVersion] = useState(0);
+  const [editorViewMode, setEditorViewMode] = useState<'a4' | 'full'>('a4');
+  const [editorPageCount, setEditorPageCount] = useState(1);
+  const [docFontFamily, setDocFontFamily] = useState<string>("'Times New Roman', Times, serif");
+  const [docFontSize, setDocFontSize] = useState<string>('13');
+  const [docLineHeight, setDocLineHeight] = useState<string>('1.5');
+  const [docParaSpacing, setDocParaSpacing] = useState<string>('3');
+
   // Xem chi tiết mẫu
   const [previewingTemplate, setPreviewingTemplate] = useState<DocumentTemplate | null>(null);
   const [previewZoom, setPreviewZoom] = useState<number>(100);
-  const [previewViewMode, setPreviewViewMode] = useState<'a4' | 'full'>('full');
+  const [previewViewMode, setPreviewViewMode] = useState<'a4' | 'full'>('a4');
   const [isPreviewMaximized, setIsPreviewMaximized] = useState<boolean>(false);
+  const previewPaperRef = useRef<HTMLDivElement>(null);
+  const [previewPageCount, setPreviewPageCount] = useState(1);
 
   // Modal Tạo văn bản nhanh (DocumentGeneratorModal)
   const [isGeneratorModalOpen, setIsGeneratorModalOpen] = useState(false);
@@ -146,14 +166,197 @@ export const DocumentTemplateManagementView: React.FC<DocumentTemplateManagement
     });
   }, [selectedVarCategory, varSearchQuery]);
 
+  const syncDocStyleStatesFromHtml = (html: string) => {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(html || '', 'text/html');
+    const wrapper = doc.body.querySelector('[data-doc-wrapper="true"]') as HTMLElement | null;
+    if (wrapper) {
+      if (wrapper.style.fontFamily) setDocFontFamily(wrapper.style.fontFamily);
+      else setDocFontFamily("'Times New Roman', Times, serif");
+      if (wrapper.style.fontSize) setDocFontSize(wrapper.style.fontSize.replace(/pt$/i, '').trim() || '13');
+      else setDocFontSize('13');
+      if (wrapper.style.lineHeight) setDocLineHeight(wrapper.style.lineHeight);
+      else setDocLineHeight('1.5');
+      const spacingAttr = wrapper.getAttribute('data-para-spacing');
+      setDocParaSpacing(spacingAttr || '3');
+    } else {
+      setDocFontFamily("'Times New Roman', Times, serif");
+      setDocFontSize('13');
+      setDocLineHeight('1.35');
+      setDocParaSpacing('2');
+    }
+  };
+
+  const applyGlobalDocStyles = (
+    nextFontFamily: string,
+    nextFontSize: string,
+    nextLineHeight: string,
+    nextParaSpacing: string,
+    changedField: 'fontFamily' | 'fontSize' | 'lineHeight' | 'paraSpacing'
+  ) => {
+    const editor = templateEditorRef.current;
+    if (!editor) return;
+
+    let wrapper = editor.querySelector('[data-doc-wrapper="true"]') as HTMLElement | null;
+    if (!wrapper) {
+      wrapper = document.createElement('div');
+      wrapper.setAttribute('data-doc-wrapper', 'true');
+      while (editor.firstChild) {
+        wrapper.appendChild(editor.firstChild);
+      }
+      editor.appendChild(wrapper);
+    }
+
+    wrapper.style.fontFamily = nextFontFamily;
+    wrapper.style.fontSize = `${nextFontSize}pt`;
+    wrapper.style.lineHeight = nextLineHeight;
+    wrapper.setAttribute('data-para-spacing', nextParaSpacing);
+
+    // Cập nhật đồng bộ các đoạn/khối con có style nội tuyến từ file Word để thay đổi có hiệu lực ngay
+    const blocks = wrapper.querySelectorAll<HTMLElement>('div, p, li, td, th, span');
+    blocks.forEach((el) => {
+      if (changedField === 'fontFamily') {
+        el.style.fontFamily = nextFontFamily;
+      } else if (changedField === 'fontSize') {
+        if (el.tagName === 'DIV' || el.tagName === 'P' || el.tagName === 'TD' || el.tagName === 'TH' || el.tagName === 'LI') {
+          el.style.fontSize = `${nextFontSize}pt`;
+        } else if (el.tagName === 'SPAN' && el.style.fontSize) {
+          el.style.fontSize = `${nextFontSize}pt`;
+        }
+      } else if (changedField === 'lineHeight') {
+        if (el.tagName === 'DIV' || el.tagName === 'P' || el.tagName === 'LI') {
+          el.style.lineHeight = nextLineHeight;
+        }
+      } else if (changedField === 'paraSpacing') {
+        if (el.tagName === 'DIV' || el.tagName === 'P') {
+          if (!el.style.height) {
+            el.style.marginBottom = `${nextParaSpacing}pt`;
+          }
+        }
+      }
+    });
+
+    setFormContentHtml(editor.innerHTML);
+  };
+
+  const saveEditorSelection = () => {
+    const editor = templateEditorRef.current;
+    const sel = window.getSelection();
+    if (!editor || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (editor.contains(range.commonAncestorContainer)) {
+      savedRangeRef.current = range.cloneRange();
+    }
+  };
+
+  const execEditorCommand = (command: string, value?: string) => {
+    const editor = templateEditorRef.current;
+    if (!editor) return;
+    editor.focus();
+    if (savedRangeRef.current) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(savedRangeRef.current);
+    }
+    document.execCommand(command, false, value);
+    saveEditorSelection();
+    setFormContentHtml(editor.innerHTML);
+  };
+
+  const applySelectionFontSizePt = (sizePt: string) => {
+    const editor = templateEditorRef.current;
+    if (!editor) return;
+    setDocFontSize(sizePt);
+
+    const saved = savedRangeRef.current;
+    const currentSel = window.getSelection();
+    const activeRange =
+      currentSel && currentSel.rangeCount > 0 && editor.contains(currentSel.getRangeAt(0).commonAncestorContainer)
+        ? currentSel.getRangeAt(0)
+        : saved;
+
+    if (!activeRange || activeRange.collapsed) {
+      // Nếu chưa bôi đen đoạn nào, áp dụng làm cỡ chữ mặc định toàn văn bản
+      applyGlobalDocStyles(docFontFamily, sizePt, docLineHeight, docParaSpacing, 'fontSize');
+      return;
+    }
+
+    editor.focus();
+    const sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(activeRange);
+    }
+
+    document.execCommand('fontSize', false, '7');
+    const fontEls = editor.querySelectorAll('font[size="7"]');
+    fontEls.forEach((fontEl) => {
+      const span = document.createElement('span');
+      span.style.fontSize = `${sizePt}pt`;
+      span.innerHTML = fontEl.innerHTML;
+      // Xóa font-size cũ lồng bên trong nếu có để cỡ chữ mới luôn có hiệu lực
+      span.querySelectorAll<HTMLElement>('[style*="font-size"]').forEach((child) => {
+        child.style.fontSize = '';
+      });
+      fontEl.parentNode?.replaceChild(span, fontEl);
+    });
+    saveEditorSelection();
+    setFormContentHtml(editor.innerHTML);
+  };
+
+  // Đồng bộ HTML vào contentEditable chỉ khi mở modal hoặc upload file mới (tránh mất vùng chọn khi blur)
+  useEffect(() => {
+    if (isEditModalOpen && templateEditorRef.current) {
+      templateEditorRef.current.innerHTML = formContentHtml;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEditModalOpen, editorSyncVersion]);
+
+  // Tính số trang A4 (1 trang A4 = 297mm ≈ 1122.52px ở 96dpi) cho trình soạn thảo
+  useEffect(() => {
+    if (!isEditModalOpen || editorViewMode !== 'a4') {
+      setEditorPageCount(1);
+      return;
+    }
+    const el = templateEditorRef.current;
+    if (!el) return;
+    const updatePages = () => {
+      const a4HeightPx = (297 * 96) / 25.4;
+      const pages = Math.max(1, Math.ceil(el.scrollHeight / a4HeightPx));
+      setEditorPageCount(pages);
+    };
+    updatePages();
+    const observer = new ResizeObserver(updatePages);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isEditModalOpen, editorViewMode, formContentHtml, docFontSize, docLineHeight, docParaSpacing]);
+
+  // Tính số trang A4 cho modal xem trước
+  useEffect(() => {
+    if (!previewingTemplate || previewViewMode !== 'a4') {
+      setPreviewPageCount(1);
+      return;
+    }
+    const el = previewPaperRef.current;
+    if (!el) return;
+    const updatePages = () => {
+      const a4HeightPx = (297 * 96) / 25.4;
+      const pages = Math.max(1, Math.ceil(el.scrollHeight / a4HeightPx));
+      setPreviewPageCount(pages);
+    };
+    updatePages();
+    const observer = new ResizeObserver(updatePages);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [previewingTemplate, previewViewMode, previewZoom]);
+
   const openCreateModal = (mode: 'upload' | 'manual' = 'upload') => {
     setEditingTemplate(null);
     setModalTab(mode);
     setFormName('');
     setFormCategory('Hồ sơ');
     setFormFileName('');
-    setFormContentHtml(
-      `<h2 style="text-align: center; font-weight: bold; text-transform: uppercase;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</h2>
+    const initialHtml = `<h2 style="text-align: center; font-weight: bold; text-transform: uppercase;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</h2>
 <p style="text-align: center; font-style: italic;">Độc lập - Tự do - Hạnh phúc</p>
 <hr style="width: 200px; margin: 10px auto;" />
 <h3 style="text-align: center; font-weight: bold; margin-top: 20px;">VĂN BẢN MẪU MỚI</h3>
@@ -161,8 +364,10 @@ export const DocumentTemplateManagementView: React.FC<DocumentTemplateManagement
 <p>Kính gửi: Ông/Bà <strong>#Họ và tên#</strong></p>
 <p>Mã số nhân viên: <strong>#MSNV#</strong></p>
 <p>Bộ phận công tác: <strong>#Bộ phận#</strong> - Chức danh: <strong>#Chức vụ#</strong></p>
-<p>Nội dung thông báo / điều động nhân sự...</p>`
-    );
+<p>Nội dung thông báo / điều động nhân sự...</p>`;
+    setFormContentHtml(initialHtml);
+    syncDocStyleStatesFromHtml(initialHtml);
+    setEditorSyncVersion((v) => v + 1);
     setFormFileDataBase64('');
     setErrorMessage(null);
     setIsEditModalOpen(true);
@@ -174,7 +379,10 @@ export const DocumentTemplateManagementView: React.FC<DocumentTemplateManagement
     setFormName(tpl.name);
     setFormCategory(tpl.category || 'Hồ sơ');
     setFormFileName(tpl.fileName || '');
-    setFormContentHtml(tpl.contentHtml || '');
+    const html = tpl.contentHtml || '';
+    setFormContentHtml(html);
+    syncDocStyleStatesFromHtml(html);
+    setEditorSyncVersion((v) => v + 1);
     setFormFileDataBase64(tpl.fileDataBase64 || '');
     setErrorMessage(null);
     setIsEditModalOpen(true);
@@ -205,16 +413,21 @@ export const DocumentTemplateManagementView: React.FC<DocumentTemplateManagement
 
         try {
           const parsed = await api.parseDocxFile(base64);
-          setFormContentHtml(cleanVietnameseDiacritics(parsed.contentHtml));
+          const cleaned = cleanVietnameseDiacritics(parsed.contentHtml);
+          setFormContentHtml(cleaned);
+          syncDocStyleStatesFromHtml(cleaned);
+          setEditorSyncVersion((v) => v + 1);
         } catch (parseErr) {
           console.warn('Lỗi phân tích docx qua server, dùng nội dung fallback:', parseErr);
-          setFormContentHtml(`
+          const fallback = `
             <div style="text-align: center; font-weight: bold;">
               <h3>${file.name.replace(/\.[^/.]+$/, '')}</h3>
             </div>
             <p>Văn bản áp dụng cho nhân viên: <strong>#Họ và tên#</strong> (MSNV: #MSNV#)</p>
             <p>Bộ phận: #Bộ phận# - Chức vụ: #Chức vụ#</p>
-          `);
+          `;
+          setFormContentHtml(fallback);
+          setEditorSyncVersion((v) => v + 1);
         } finally {
           setIsParsingDocx(false);
         }
@@ -231,12 +444,13 @@ export const DocumentTemplateManagementView: React.FC<DocumentTemplateManagement
   };
 
   const handleSaveTemplate = async () => {
+    const latestHtml = templateEditorRef.current?.innerHTML ?? formContentHtml;
     if (!formName.trim()) {
       setErrorMessage('Vui lòng nhập tên mẫu văn bản.');
       return;
     }
 
-    if (!formContentHtml.trim()) {
+    if (!latestHtml.trim()) {
       setErrorMessage('Nội dung mẫu văn bản không được để trống.');
       return;
     }
@@ -250,7 +464,7 @@ export const DocumentTemplateManagementView: React.FC<DocumentTemplateManagement
         name: formName.trim(),
         category: formCategory,
         fileName: formFileName.trim() || `${formName.trim()}.docx`,
-        contentHtml: cleanVietnameseDiacritics(formContentHtml),
+        contentHtml: cleanVietnameseDiacritics(latestHtml),
         fileDataBase64: formFileDataBase64,
       };
 
@@ -324,7 +538,21 @@ body { font-family: 'Times New Roman', serif; font-size: 13pt; line-height: 1.5;
     } catch {
       // ignore
     }
-    setFormContentHtml((prev) => prev + ` <strong>${variableCode}</strong> `);
+    const editor = templateEditorRef.current;
+    if (editor) {
+      editor.focus();
+      if (savedRangeRef.current) {
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(savedRangeRef.current);
+      }
+      document.execCommand('insertHTML', false, ` <strong>${variableCode}</strong> `);
+      saveEditorSelection();
+      setFormContentHtml(editor.innerHTML);
+    } else {
+      setFormContentHtml((prev) => prev + ` <strong>${variableCode}</strong> `);
+      setEditorSyncVersion((v) => v + 1);
+    }
     setCopiedVariable(variableCode);
     setTimeout(() => setCopiedVariable(null), 2500);
   };
@@ -740,8 +968,8 @@ body { font-family: 'Times New Roman', serif; font-size: 13pt; line-height: 1.5;
 
       {/* 4. MODAL THÊM / CHỈNH SỬA MẪU VĂN BẢN */}
       {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-0 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white shadow-2xl w-screen h-screen rounded-none flex flex-col overflow-hidden">
             {/* Header */}
             <div className="p-4 md:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
               <div className="flex items-center gap-2.5">
@@ -970,22 +1198,253 @@ body { font-family: 'Times New Roman', serif; font-size: 13pt; line-height: 1.5;
 
               {/* Editor / HTML Preview Area */}
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Nội dung mẫu văn bản (Bấm vào khung để chỉnh sửa trực tiếp):
                 </label>
+
+                {/* Thanh công cụ định dạng phông chữ & khoảng cách */}
+                <div className="flex flex-wrap items-center gap-1.5 p-2 bg-slate-50 border border-slate-300 border-b-0 rounded-t-xl">
+                  {/* Phông chữ toàn văn bản */}
+                  <div className="flex items-center gap-1" title="Phông chữ toàn văn bản">
+                    <span className="text-[11px] font-semibold text-slate-500">Phông:</span>
+                    <select
+                      value={docFontFamily}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDocFontFamily(val);
+                        applyGlobalDocStyles(val, docFontSize, docLineHeight, docParaSpacing, 'fontFamily');
+                      }}
+                      className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500 cursor-pointer"
+                    >
+                      <option value="'Times New Roman', Times, serif">Times New Roman</option>
+                      <option value="Arial, Helvetica, sans-serif">Arial</option>
+                      <option value="Calibri, 'Segoe UI', sans-serif">Calibri</option>
+                      <option value="Tahoma, Verdana, sans-serif">Tahoma</option>
+                      <option value="Georgia, serif">Georgia</option>
+                    </select>
+                  </div>
+
+                  {/* Cỡ chữ (bôi đen để đổi riêng hoặc áp dụng toàn văn bản) */}
+                  <div className="flex items-center gap-1" title="Cỡ chữ (pt) - Bôi đen để đổi đoạn chọn, hoặc áp dụng toàn mẫu">
+                    <span className="text-[11px] font-semibold text-slate-500">Cỡ:</span>
+                    <select
+                      value={docFontSize}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        applySelectionFontSizePt(val);
+                      }}
+                      className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500 cursor-pointer"
+                    >
+                      {['10', '11', '12', '13', '14', '15', '16', '18', '20', '24'].map((sz) => (
+                        <option key={sz} value={sz}>
+                          {sz} pt
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Giãn dòng */}
+                  <div className="flex items-center gap-1" title="Giãn dòng (Line height)">
+                    <span className="text-[11px] font-semibold text-slate-500">Giãn dòng:</span>
+                    <select
+                      value={docLineHeight}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDocLineHeight(val);
+                        applyGlobalDocStyles(docFontFamily, docFontSize, val, docParaSpacing, 'lineHeight');
+                      }}
+                      className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500 cursor-pointer"
+                    >
+                      <option value="1.0">1.0</option>
+                      <option value="1.15">1.15</option>
+                      <option value="1.35">1.35</option>
+                      <option value="1.5">1.5</option>
+                      <option value="1.8">1.8</option>
+                      <option value="2.0">2.0</option>
+                    </select>
+                  </div>
+
+                  {/* Khoảng cách đoạn */}
+                  <div className="flex items-center gap-1" title="Khoảng cách sau mỗi đoạn (pt)">
+                    <span className="text-[11px] font-semibold text-slate-500">Cách đoạn:</span>
+                    <select
+                      value={docParaSpacing}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDocParaSpacing(val);
+                        applyGlobalDocStyles(docFontFamily, docFontSize, docLineHeight, val, 'paraSpacing');
+                      }}
+                      className="px-2 py-1 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:border-blue-500 cursor-pointer"
+                    >
+                      <option value="0">0 pt</option>
+                      <option value="2">2 pt</option>
+                      <option value="3">3 pt</option>
+                      <option value="6">6 pt</option>
+                      <option value="8">8 pt</option>
+                      <option value="12">12 pt</option>
+                    </select>
+                  </div>
+
+                  <div className="h-4 w-px bg-slate-300 mx-0.5 hidden sm:block" />
+
+                  {/* Định dạng chữ & căn lề vùng chọn */}
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execEditorCommand('bold')}
+                      className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-700 cursor-pointer"
+                      title="In đậm (Ctrl+B)"
+                    >
+                      <Bold className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execEditorCommand('italic')}
+                      className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-700 cursor-pointer"
+                      title="In nghiêng (Ctrl+I)"
+                    >
+                      <Italic className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execEditorCommand('underline')}
+                      className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-700 cursor-pointer"
+                      title="Gạch chân (Ctrl+U)"
+                    >
+                      <Underline className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="h-4 w-px bg-slate-300 mx-0.5" />
+
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execEditorCommand('justifyLeft')}
+                      className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-700 cursor-pointer"
+                      title="Căn trái"
+                    >
+                      <AlignLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execEditorCommand('justifyCenter')}
+                      className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-700 cursor-pointer"
+                      title="Căn giữa"
+                    >
+                      <AlignCenter className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execEditorCommand('justifyRight')}
+                      className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-700 cursor-pointer"
+                      title="Căn phải"
+                    >
+                      <AlignRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => execEditorCommand('justifyFull')}
+                      className="p-1.5 rounded-lg hover:bg-slate-200 text-slate-700 cursor-pointer"
+                      title="Căn đều 2 bên"
+                    >
+                      <AlignJustify className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="h-4 w-px bg-slate-300 mx-0.5 ml-auto hidden sm:block" />
+
+                  {/* Chế độ xem Khổ A4 / Toàn trang */}
+                  <div className="flex items-center bg-slate-200/70 p-0.5 rounded-lg border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setEditorViewMode('a4')}
+                      className={`px-2 py-1 text-[11px] rounded-md transition-all cursor-pointer ${
+                        editorViewMode === 'a4'
+                          ? 'bg-white text-blue-700 shadow-2xs font-bold'
+                          : 'text-slate-600 hover:text-slate-900 font-medium'
+                      }`}
+                      title="Hiển thị đúng khổ giấy A4 (210mm x 297mm) và vạch ngắt trang"
+                    >
+                      Khổ A4 ({editorPageCount} trang)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditorViewMode('full')}
+                      className={`px-2 py-1 text-[11px] rounded-md transition-all cursor-pointer ${
+                        editorViewMode === 'full'
+                          ? 'bg-white text-blue-700 shadow-2xs font-bold'
+                          : 'text-slate-600 hover:text-slate-900 font-medium'
+                      }`}
+                      title="Mở rộng toàn chiều ngang màn hình"
+                    >
+                      Toàn trang
+                    </button>
+                  </div>
+                </div>
+
                 <div
-                  contentEditable
-                  suppressContentEditableWarning
-                  onBlur={(e) => {
-                    const html = e.currentTarget?.innerHTML;
-                    if (typeof html === 'string') {
-                      setFormContentHtml(html);
-                    }
-                  }}
-                  dangerouslySetInnerHTML={{ __html: formContentHtml }}
-                  className="min-h-[260px] max-h-[380px] overflow-y-auto p-6 bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-blue-600 font-['Times_New_Roman'] text-[13pt] leading-relaxed shadow-inner"
-                  style={{ fontFamily: "'Times New Roman', Times, serif", fontSize: '13pt', lineHeight: '1.5' }}
-                />
+                  className={`border border-slate-300 rounded-b-xl ${
+                    editorViewMode === 'a4'
+                      ? 'bg-slate-200/80 p-4 sm:p-8 flex justify-center overflow-x-auto'
+                      : 'bg-white'
+                  }`}
+                >
+                  <div
+                    className={`relative ${
+                      editorViewMode === 'a4'
+                        ? 'w-[210mm] min-h-[297mm] bg-white shadow-xl border border-slate-300/80'
+                        : 'w-full'
+                    }`}
+                  >
+                    {/* Vạch phân trang A4 trực quan giống khi in */}
+                    {editorViewMode === 'a4' &&
+                      editorPageCount > 1 &&
+                      Array.from({ length: editorPageCount - 1 }, (_, i) => i + 1).map((pageIdx) => (
+                        <div
+                          key={pageIdx}
+                          aria-hidden="true"
+                          style={{ top: `calc(${pageIdx} * 297mm)` }}
+                          className="pointer-events-none select-none absolute left-0 right-0 -translate-y-1/2 z-10 flex items-center justify-end pr-3 h-4 bg-slate-200/95 border-y border-slate-300 shadow-[inset_0_2px_4px_rgba(0,0,0,0.08)]"
+                        >
+                          <span className="text-[10px] font-semibold text-slate-600 bg-white/90 px-2 py-0.5 rounded border border-slate-300 shadow-2xs">
+                            Hết trang {pageIdx} • Trang {pageIdx + 1}
+                          </span>
+                        </div>
+                      ))}
+
+                    <div
+                      ref={templateEditorRef}
+                      contentEditable
+                      suppressContentEditableWarning
+                      onMouseUp={saveEditorSelection}
+                      onKeyUp={saveEditorSelection}
+                      onInput={(e) => {
+                        setFormContentHtml(e.currentTarget.innerHTML);
+                      }}
+                      onBlur={(e) => {
+                        saveEditorSelection();
+                        const html = e.currentTarget?.innerHTML;
+                        if (typeof html === 'string') {
+                          setFormContentHtml(html);
+                        }
+                      }}
+                      className={`focus:outline-none ${
+                        editorViewMode === 'a4'
+                          ? 'min-h-[297mm] p-[15mm_18mm]'
+                          : 'min-h-[52vh] p-6 sm:p-8 focus:border-blue-600'
+                      }`}
+                      style={{ fontFamily: docFontFamily, fontSize: `${docFontSize}pt`, lineHeight: docLineHeight }}
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -1124,26 +1583,42 @@ body { font-family: 'Times New Roman', serif; font-size: 13pt; line-height: 1.5;
               </div>
             </div>
 
-            {/* Vùng xem trước văn bản: 100% full nền trắng tinh khôi */}
+            {/* Vùng xem trước văn bản */}
             <div
               className={`flex-1 overflow-y-auto flex justify-center items-start ${
                 previewViewMode === 'full'
                   ? 'bg-white p-6 sm:p-12'
-                  : 'bg-slate-100/90 p-4 sm:p-8'
+                  : 'bg-slate-200/80 p-4 sm:p-8'
               }`}
             >
               <div
+                ref={previewPaperRef}
                 style={{
                   zoom: previewZoom !== 100 ? `${previewZoom}%` : undefined,
                   width: previewViewMode === 'a4' ? '210mm' : '100%',
                 }}
-                className={`document-preview-paper bg-white text-black leading-relaxed transition-all font-['Times_New_Roman'] text-[13pt] h-auto self-start ${
+                className={`relative document-preview-paper bg-white text-black leading-relaxed transition-all font-['Times_New_Roman'] text-[13pt] h-auto self-start ${
                   previewViewMode === 'full'
                     ? 'w-full max-w-none p-0 shadow-none border-none'
-                    : 'w-full max-w-[210mm] min-h-[297mm] p-10 sm:p-14 shadow-xl rounded-sm border border-slate-200/80 my-2'
+                    : 'w-full max-w-[210mm] min-h-[297mm] p-[15mm_18mm] shadow-xl rounded-sm border border-slate-300/80 my-2'
                 }`}
-                dangerouslySetInnerHTML={{ __html: previewingTemplate.contentHtml }}
-              />
+              >
+                {previewViewMode === 'a4' &&
+                  previewPageCount > 1 &&
+                  Array.from({ length: previewPageCount - 1 }, (_, i) => i + 1).map((pageIdx) => (
+                    <div
+                      key={pageIdx}
+                      aria-hidden="true"
+                      style={{ top: `calc(${pageIdx} * 297mm)` }}
+                      className="pointer-events-none select-none absolute left-0 right-0 -translate-y-1/2 z-10 flex items-center justify-end pr-3 h-4 bg-slate-200/95 border-y border-slate-300 shadow-[inset_0_2px_4px_rgba(0,0,0,0.08)]"
+                    >
+                      <span className="text-[10px] font-semibold text-slate-600 bg-white/90 px-2 py-0.5 rounded border border-slate-300 shadow-2xs">
+                        Hết trang {pageIdx} • Trang {pageIdx + 1}
+                      </span>
+                    </div>
+                  ))}
+                <div dangerouslySetInnerHTML={{ __html: previewingTemplate.contentHtml }} />
+              </div>
             </div>
 
             {/* Footer Modal */}

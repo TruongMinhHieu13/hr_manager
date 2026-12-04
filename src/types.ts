@@ -110,6 +110,7 @@ export interface RenewContractPayload {
   duration?: string;
   startDate: string;
   endDate: string | null;
+  signDate?: string;
   note?: string;
   contractNumber?: string;
   salary?: string;
@@ -289,6 +290,7 @@ export type ActiveTab =
   | 'birthdays'
   | 'probation_contracts'
   | 'training_contracts'
+  | 'fixed_term_contracts'
   | 'created_contracts'
   | 'personnel_movements'
   | 'movement_histories'

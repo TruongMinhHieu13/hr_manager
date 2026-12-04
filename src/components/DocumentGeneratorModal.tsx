@@ -52,6 +52,8 @@ interface DocumentGeneratorModalProps {
 
 import {
   mergeEmployeeData,
+  buildContractDocumentOverrides,
+  getContractNumberFromMsnv,
   cleanVietnameseDiacritics,
   SYSTEM_VARIABLES,
   VARIABLE_CATEGORIES,
@@ -90,8 +92,7 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  // Quản lý số hợp đồng tự động tăng dần cho mẫu hợp đồng
-  const [startContractNumber, setStartContractNumber] = useState<string>('1080');
+  // Quản lý số hợp đồng (mặc định lấy 4 số cuối của MSNV, giữ nguyên số 0)
   const [employeeContractNumbers, setEmployeeContractNumbers] = useState<Record<string, string>>({});
   const [isSavingAllocations, setIsSavingAllocations] = useState<boolean>(false);
   const [hasSavedAllocations, setHasSavedAllocations] = useState<boolean>(false);
@@ -165,61 +166,44 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
     const content = (selectedTemplate.contentHtml || '').toLowerCase();
     return (
       cat.includes('hợp đồng') ||
+      cat.includes('hop dong') ||
       name.includes('hd') ||
       name.includes('hđ') ||
       name.includes('hop_dong') ||
+      name.includes('hop dong') ||
+      name.includes('hợp đồng') ||
+      name.includes('thử việc') ||
+      name.includes('thu viec') ||
+      name.includes('đào tạo') ||
+      name.includes('dao tao') ||
       content.includes('#số hợp đồng#') ||
-      content.includes('#số hđ#')
+      content.includes('#số hđ#') ||
+      content.includes('hợp đồng thử việc') ||
+      content.includes('hợp đồng đào tạo')
     );
   }, [selectedTemplate]);
 
-  // Tự động tải số hợp đồng gợi ý tăng dần từ sequence hệ thống
+  // Tự động gán số hợp đồng theo 4 số cuối MSNV (giữ nguyên số 0 ở đầu) cho từng nhân viên
   useEffect(() => {
     if (isOpen && targetEmployees.length > 0) {
       setHasSavedAllocations(false);
-      api.getNextContractNumber(targetEmployees.length)
-        .then((res) => {
-          const startNum = res.startNumber || res.nextContractNumber || '1080';
-          const nums =
-            res.numbers && res.numbers.length === targetEmployees.length
-              ? res.numbers
-              : targetEmployees.map((_, i) => {
-                  const v = (parseInt(startNum, 10) || 1080) + i;
-                  return v < 1000 ? String(v).padStart(4, '0') : String(v);
-                });
-          setStartContractNumber(startNum);
-          const map: Record<string, string> = {};
-          targetEmployees.forEach((emp, i) => {
-            map[emp.id] = nums[i];
-          });
-          setEmployeeContractNumbers(map);
-        })
-        .catch(() => {
-          setStartContractNumber('1080');
-          const map: Record<string, string> = {};
-          targetEmployees.forEach((emp, i) => {
-            const v = 1080 + i;
-            map[emp.id] = String(v);
-          });
-          setEmployeeContractNumbers(map);
-        });
+      const map: Record<string, string> = {};
+      targetEmployees.forEach((emp) => {
+        map[emp.id] = getContractNumberFromMsnv(emp.msnv) || emp.soHd || '';
+      });
+      setEmployeeContractNumbers(map);
     }
   }, [isOpen, targetEmployees]);
 
-  // Xử lý thay đổi số hợp đồng bắt đầu (tự động phân bổ lại cho các nhân viên phía sau)
-  const handleStartContractNumberChange = (newVal: string) => {
-    setStartContractNumber(newVal);
+  // Đặt lại toàn bộ số hợp đồng theo 4 số cuối MSNV
+  const handleResetContractNumbersByMsnv = () => {
     setHasSavedAllocations(false);
-    const startVal = parseInt(newVal, 10);
-    if (!isNaN(startVal)) {
-      const newMap: Record<string, string> = {};
-      targetEmployees.forEach((emp, i) => {
-        const v = startVal + i;
-        newMap[emp.id] = v < 1000 ? String(v).padStart(4, '0') : String(v);
-      });
-      setEmployeeContractNumbers(newMap);
-      setEditedDocs({});
-    }
+    const map: Record<string, string> = {};
+    targetEmployees.forEach((emp) => {
+      map[emp.id] = getContractNumberFromMsnv(emp.msnv) || emp.soHd || '';
+    });
+    setEmployeeContractNumbers(map);
+    setEditedDocs({});
   };
 
   // Xử lý tùy chỉnh số hợp đồng riêng cho 1 nhân viên
@@ -325,14 +309,12 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
       return editedDocs[currentEmployee.id];
     }
     const currentContractNumber =
-      employeeContractNumbers[currentEmployee.id] || startContractNumber;
+      employeeContractNumbers[currentEmployee.id] ||
+      getContractNumberFromMsnv(currentEmployee.msnv) ||
+      currentEmployee.soHd ||
+      '';
     const overrides = isContractTemplate
-      ? {
-          '#Số hợp đồng#': currentContractNumber,
-          '#Số HĐ#': currentContractNumber,
-          '{{soHopDong}}': currentContractNumber,
-          '{so_hd}': currentContractNumber,
-        }
+      ? buildContractDocumentOverrides(currentEmployee, currentContractNumber)
       : undefined;
     return mergeEmployeeData(selectedTemplate.contentHtml, currentEmployee, overrides);
   }, [
@@ -340,7 +322,6 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
     selectedTemplate,
     editedDocs,
     employeeContractNumbers,
-    startContractNumber,
     isContractTemplate,
   ]);
 
@@ -359,12 +340,17 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
 
       const allocations = targetEmployees.map((emp) => ({
         employeeId: emp.id,
-        contractNumber: employeeContractNumbers[emp.id] || startContractNumber,
+        contractNumber:
+          employeeContractNumbers[emp.id] ||
+          getContractNumberFromMsnv(emp.msnv) ||
+          emp.soHd ||
+          '',
         contractType,
         contractTypeName,
         duration: emp.thoiHan || defaultDuration,
         startDate: emp.tuNgay || emp.ngayVao,
         endDate: emp.denNgay,
+        signDate: emp.ngayKyHopDong || emp.ngayVao || emp.joinDate || emp.tuNgay || '',
         note: `Tạo từ mẫu: ${selectedTemplate?.name || 'Mẫu văn bản'}`,
       }));
 
@@ -493,6 +479,50 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
     }
   };
 
+  // Helper in văn bản qua iframe ẩn (không bị chặn pop-up, không lỗi window.onload)
+  const printHtmlViaIframe = (fullHtml: string) => {
+    const existing = document.getElementById('hrm-print-iframe');
+    if (existing) existing.remove();
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'hrm-print-iframe';
+    iframe.style.position = 'fixed';
+    iframe.style.left = '-9999px';
+    iframe.style.top = '0';
+    iframe.style.width = '210mm';
+    iframe.style.height = '297mm';
+    iframe.style.border = '0';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      setErrorMessage('Không thể khởi tạo khung in trên trình duyệt.');
+      iframe.remove();
+      return;
+    }
+
+    doc.open();
+    doc.write(fullHtml);
+    doc.close();
+
+    const triggerPrint = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch (err) {
+        console.error('Lỗi khi gọi lệnh in:', err);
+        setErrorMessage('Không thể mở hộp thoại in của trình duyệt.');
+      }
+      setTimeout(() => {
+        iframe.remove();
+      }, 60000);
+    };
+
+    setTimeout(triggerPrint, 250);
+  };
+
   // In văn bản hiện tại
   const handlePrintDocument = () => {
     const editorEl = documentEditorRef.current;
@@ -503,14 +533,7 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
     }
 
     const contentHtml = editorEl.innerHTML;
-    const printWindow = window.open('', '_blank', 'width=900,height=800');
-    if (!printWindow) {
-      setErrorMessage('Trình duyệt đã chặn cửa sổ in pop-up. Vui lòng cho phép pop-up để in.');
-      return;
-    }
-
-    printWindow.document.open();
-    printWindow.document.write(`
+    printHtmlViaIframe(`
       <!DOCTYPE html>
       <html>
       <head>
@@ -519,54 +542,42 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
         <style>
           @page {
             size: A4 portrait;
-            margin: 18mm 15mm 18mm 20mm; /* Lề trang chuẩn văn bản A4: Trên 18mm, Phải 15mm, Dưới 18mm, Trái 20mm */
+            margin: 8mm 10mm 8mm 12mm;
           }
           @media print {
             @page {
               size: A4 portrait;
-              margin: 18mm 15mm 18mm 20mm;
+              margin: 8mm 10mm 8mm 12mm;
             }
             html, body {
+              width: 100% !important;
+              height: auto !important;
+              overflow: visible !important;
               margin: 0 !important;
               padding: 0 !important;
             }
           }
           * {
-            font-family: 'Times New Roman', Times, serif !important;
             box-sizing: border-box;
           }
           body {
-            font-family: 'Times New Roman', Times, serif !important;
-            font-size: 13pt !important;
-            line-height: 1.5;
+            font-family: 'Times New Roman', Times, serif;
+            font-size: 12pt;
+            line-height: 1.25;
             color: #000;
             margin: 0;
             padding: 0;
             background: #fff;
           }
-          div, p, span, td, th, li {
-            font-family: 'Times New Roman', Times, serif !important;
-          }
-          [style*="font-size: 12pt"], [style*="font-size:12pt"] {
-            font-size: 13pt !important;
-          }
-          table { width: 100%; border-collapse: collapse; }
-          p { margin: 0 0 6pt 0; font-size: 13pt; }
+          table { width: 100%; max-width: calc(100% - 1px); border-collapse: collapse; box-sizing: border-box; }
+          p { margin: 0 0 3pt 0; }
         </style>
       </head>
       <body>
         <div>${contentHtml}</div>
-        <script>
-          window.onload = function() {
-            window.focus();
-            window.print();
-            setTimeout(function() { window.close(); }, 800);
-          };
-        </script>
       </body>
       </html>
     `);
-    printWindow.document.close();
   };
 
   // In tất cả văn bản cho toàn bộ nhân viên được chọn
@@ -587,14 +598,13 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
         } else if (editedDocs[emp.id]) {
           docHtml = editedDocs[emp.id];
         } else {
-          const assignedNum = employeeContractNumbers[emp.id] || startContractNumber;
+          const assignedNum =
+            employeeContractNumbers[emp.id] ||
+            getContractNumberFromMsnv(emp.msnv) ||
+            emp.soHd ||
+            '';
           const overrides = isContractTemplate
-            ? {
-                '#Số hợp đồng#': assignedNum,
-                '#Số HĐ#': assignedNum,
-                '{{soHopDong}}': assignedNum,
-                '{so_hd}': assignedNum,
-              }
+            ? buildContractDocumentOverrides(emp, assignedNum)
             : undefined;
           docHtml = mergeEmployeeData(selectedTemplate.contentHtml, emp, overrides);
         }
@@ -607,14 +617,7 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
       })
       .join('\n');
 
-    const printWindow = window.open('', '_blank', 'width=900,height=800');
-    if (!printWindow) {
-      setErrorMessage('Trình duyệt đã chặn cửa sổ in pop-up. Vui lòng cho phép pop-up để in.');
-      return;
-    }
-
-    printWindow.document.open();
-    printWindow.document.write(`
+    printHtmlViaIframe(`
       <!DOCTYPE html>
       <html>
       <head>
@@ -623,39 +626,35 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
         <style>
           @page {
             size: A4 portrait;
-            margin: 18mm 15mm 18mm 20mm; /* Lề trang chuẩn A4 */
+            margin: 8mm 10mm 8mm 12mm;
           }
           @media print {
             @page {
               size: A4 portrait;
-              margin: 18mm 15mm 18mm 20mm;
+              margin: 8mm 10mm 8mm 12mm;
             }
             html, body {
+              width: 100% !important;
+              height: auto !important;
+              overflow: visible !important;
               margin: 0 !important;
               padding: 0 !important;
             }
           }
           * {
-            font-family: 'Times New Roman', Times, serif !important;
             box-sizing: border-box;
           }
           body {
-            font-family: 'Times New Roman', Times, serif !important;
-            font-size: 13pt !important;
-            line-height: 1.5;
+            font-family: 'Times New Roman', Times, serif;
+            font-size: 12pt;
+            line-height: 1.25;
             color: #000;
             margin: 0;
             padding: 0;
             background: #fff;
           }
-          div, p, span, td, th, li {
-            font-family: 'Times New Roman', Times, serif !important;
-          }
-          [style*="font-size: 12pt"], [style*="font-size:12pt"] {
-            font-size: 13pt !important;
-          }
-          table { width: 100%; border-collapse: collapse; }
-          p { margin: 0 0 6pt 0; font-size: 13pt; }
+          table { width: 100%; max-width: calc(100% - 1px); border-collapse: collapse; box-sizing: border-box; }
+          p { margin: 0 0 3pt 0; }
           .print-document-item {
             page-break-after: always;
             break-after: page;
@@ -668,17 +667,9 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
       </head>
       <body>
         <div>${allDocsHtml}</div>
-        <script>
-          window.onload = function() {
-            window.focus();
-            window.print();
-            setTimeout(function() { window.close(); }, 800);
-          };
-        </script>
       </body>
       </html>
     `);
-    printWindow.document.close();
   };
 
   // Tải văn bản về máy dưới định dạng Word (.doc/.docx)
@@ -1255,24 +1246,13 @@ ${contentHtml}
                   </div>
                 </div>
 
-                {/* Banner quản lý số hợp đồng tự động tăng dần */}
+                {/* Banner quản lý số hợp đồng theo 4 số cuối MSNV */}
                 {isContractTemplate && (
                   <div className="px-4 py-2 bg-gradient-to-r from-blue-50 via-indigo-50/40 to-blue-50/20 border-b border-blue-200/80 flex flex-wrap items-center justify-between gap-2.5 text-xs shrink-0">
                     <div className="flex items-center gap-2.5 flex-wrap">
                       <div className="flex items-center gap-1.5 px-2.5 py-1 bg-blue-600 text-white rounded-lg font-bold shadow-2xs">
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>Số HĐ tự động tăng dần</span>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-blue-200 shadow-2xs">
-                        <span className="text-slate-600 font-medium">Bắt đầu từ:</span>
-                        <input
-                          type="text"
-                          value={startContractNumber}
-                          onChange={(e) => handleStartContractNumberChange(e.target.value)}
-                          className="w-16 px-1.5 py-0.5 text-center font-mono-num font-bold text-blue-700 bg-blue-50/50 border border-blue-300 rounded focus:bg-white focus:outline-none focus:border-blue-600"
-                          title="Nhập số hợp đồng bắt đầu (các nhân viên tiếp theo sẽ tự động tăng 1 đơn vị)"
-                        />
+                        <span>Số HĐ theo 4 số cuối MSNV</span>
                       </div>
 
                       <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shadow-2xs">
@@ -1282,12 +1262,21 @@ ${contentHtml}
                           value={employeeContractNumbers[currentEmployee?.id] || ''}
                           onChange={(e) => handleIndividualContractNumberChange(currentEmployee?.id, e.target.value)}
                           className="w-16 px-1.5 py-0.5 text-center font-mono-num font-bold text-emerald-700 bg-emerald-50/50 border border-emerald-300 rounded focus:bg-white focus:outline-none focus:border-emerald-600"
-                          title="Tùy chỉnh số hợp đồng riêng cho nhân viên đang chọn nếu cần"
+                          title="Mặc định lấy 4 số cuối MSNV (giữ cả số 0). Có thể tùy chỉnh riêng nếu cần."
                         />
                         <span className="text-[11px] text-slate-400">
                           (Thế vào <code className="text-blue-600 font-mono font-bold">#Số hợp đồng#</code>)
                         </span>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={handleResetContractNumbersByMsnv}
+                        className="px-2.5 py-1 rounded-lg border border-blue-200 bg-white hover:bg-blue-50 text-blue-700 font-semibold transition-colors cursor-pointer"
+                        title="Đặt lại số hợp đồng cho tất cả nhân viên theo 4 số cuối MSNV"
+                      >
+                        Đặt lại theo MSNV
+                      </button>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -1337,7 +1326,7 @@ ${contentHtml}
                     className={`document-preview-paper bg-white text-black leading-relaxed transition-all font-['Times_New_Roman'] text-[13pt] h-auto min-h-[297mm] self-start ${
                       viewMode === 'full'
                         ? 'w-full max-w-none p-2 sm:p-4 shadow-none border-none'
-                        : 'w-[210mm] max-w-full p-10 sm:p-16 shadow-xl rounded-sm border border-slate-200/80 my-2'
+                        : 'w-[210mm] max-w-full p-[8mm_10mm_8mm_12mm] shadow-xl rounded-sm border border-slate-200/80 my-2'
                     }`}
                   >
                     {/* BẢN NỘI DUNG VĂN BẢN TRỘN (Hỗ trợ nhấp vào sửa trực tiếp) */}

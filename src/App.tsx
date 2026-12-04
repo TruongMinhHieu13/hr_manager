@@ -145,6 +145,7 @@ export default function App() {
         if (
           nextTab === 'probation_contracts' ||
           nextTab === 'training_contracts' ||
+          nextTab === 'fixed_term_contracts' ||
           nextTab === 'created_contracts'
         ) {
           setIsContractGroupOpen(true);
@@ -209,6 +210,7 @@ export default function App() {
     if (
       initialTab === 'probation_contracts' ||
       initialTab === 'training_contracts' ||
+      initialTab === 'fixed_term_contracts' ||
       initialTab === 'created_contracts'
     ) {
       setIsContractGroupOpen(true);
@@ -233,6 +235,7 @@ export default function App() {
       if (
         currentTab === 'probation_contracts' ||
         currentTab === 'training_contracts' ||
+        currentTab === 'fixed_term_contracts' ||
         currentTab === 'created_contracts'
       ) {
         setIsContractGroupOpen(true);
@@ -1048,6 +1051,7 @@ export default function App() {
   const isContractGroupActive =
     activeTab === 'probation_contracts' ||
     activeTab === 'training_contracts' ||
+    activeTab === 'fixed_term_contracts' ||
     activeTab === 'created_contracts';
 
   const hdtvEmployeesCount = useMemo(() => {
@@ -1063,6 +1067,19 @@ export default function App() {
       if (isContractTerminated(e)) return false;
       const loai = (e.loaiHd || '').trim().toUpperCase();
       return loai === 'HĐĐT' || loai === 'HDDT' || loai.includes('ĐÀO TẠO') || loai.includes('DAO TAO');
+    }).length;
+  }, [employees]);
+
+  const hdxdthEmployeesCount = useMemo(() => {
+    return employees.filter((e) => {
+      if (isContractTerminated(e)) return false;
+      const loai = (e.loaiHd || '').trim().toUpperCase();
+      return (
+        loai === 'HĐXĐTH' ||
+        loai === 'HDXDTH' ||
+        loai.includes('XÁC ĐỊNH THỜI HẠN') ||
+        loai.includes('XAC DINH THOI HAN')
+      );
     }).length;
   }, [employees]);
 
@@ -1131,6 +1148,12 @@ export default function App() {
       label: 'Hợp đồng đào tạo',
       icon: GraduationCap,
       badge: hddtEmployeesCount > 0 ? `${hddtEmployeesCount}` : undefined,
+    },
+    {
+      id: 'fixed_term_contracts' as const,
+      label: 'HĐLĐXĐTH',
+      icon: FileText,
+      badge: hdxdthEmployeesCount > 0 ? `${hdxdthEmployeesCount}` : undefined,
     },
     {
       id: 'created_contracts' as const,
@@ -2455,6 +2478,20 @@ export default function App() {
         {activeTab === 'training_contracts' && (
           <ContractManagementView
             contractType="training"
+            employees={employees}
+            divisions={divisions}
+            departments={departments}
+            subDepartments={subDepartments}
+            onUpdateEmployee={handleUpdateEmployee}
+            onBatchUpdateEmployees={handleBatchUpdateEmployees}
+            onRefreshData={loadWorkspaceData}
+            onNavigateToEmployees={() => setActiveTab('employees')}
+          />
+        )}
+
+        {activeTab === 'fixed_term_contracts' && (
+          <ContractManagementView
+            contractType="fixed_term"
             employees={employees}
             divisions={divisions}
             departments={departments}

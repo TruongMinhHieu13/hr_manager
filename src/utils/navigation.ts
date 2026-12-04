@@ -15,6 +15,7 @@ export const TAB_TO_PATH: Record<ActiveTab, string> = {
   birthdays: '/birthdays',
   probation_contracts: '/probation-contracts',
   training_contracts: '/training-contracts',
+  fixed_term_contracts: '/fixed-term-contracts',
   created_contracts: '/created-contracts',
   personnel_movements: '/personnel-movements',
   movement_histories: '/movement-histories',
@@ -54,6 +55,7 @@ export const TAB_TITLES: Record<ActiveTab, string> = {
   birthdays: 'Sinh nhật trong tháng - VietSun HRM',
   probation_contracts: 'Hợp đồng thử việc (HĐTV) - VietSun HRM',
   training_contracts: 'Hợp đồng đào tạo nghề (HĐĐT) - VietSun HRM',
+  fixed_term_contracts: 'HĐLĐXĐTH (HĐXĐTH) - VietSun HRM',
   created_contracts: 'Hợp đồng đã tạo - VietSun HRM',
   personnel_movements: 'Quản lý biến động nhân sự - VietSun HRM',
   movement_histories: 'Lịch sử biến động nhân sự - VietSun HRM',
@@ -145,6 +147,13 @@ const SLUG_TO_TAB_MAP: Record<string, ActiveTab> = {
   'hop-dong-dao-tao': 'training_contracts',
   hopdongdaotao: 'training_contracts',
   hddt: 'training_contracts',
+
+  // Fixed-term contracts (HĐLĐXĐTH)
+  'fixed-term-contracts': 'fixed_term_contracts',
+  fixed_term_contracts: 'fixed_term_contracts',
+  hdldxdth: 'fixed_term_contracts',
+  hdxdth: 'fixed_term_contracts',
+  'hop-dong-xac-dinh-thoi-han': 'fixed_term_contracts',
 
   // Created contracts
   'created-contracts': 'created_contracts',
