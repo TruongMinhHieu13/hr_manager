@@ -962,6 +962,87 @@ function getContractNumberFromMsnv(msnv) {
 }
 
 /**
+ * Helper: Kiểm tra loại hợp đồng có phải HĐLĐ xác định thời hạn (HĐLĐXĐTH / HĐXĐTH) không.
+ */
+function isFixedTermContractType(loaiHd) {
+  const upper = String(loaiHd || '').trim().toUpperCase();
+  if (!upper) return false;
+  return (
+    upper === 'HĐXĐTH' ||
+    upper === 'HDXDTH' ||
+    upper === 'HĐLĐXĐTH' ||
+    upper === 'HDLDXDTH' ||
+    ((upper.includes('XÁC ĐỊNH THỜI HẠN') || upper.includes('XAC DINH THOI HAN')) &&
+      !upper.includes('KHÔNG') &&
+      !upper.includes('KHONG'))
+  );
+}
+
+/**
+ * Helper: Kiểm tra loại hợp đồng có phải HĐ thử việc (HĐTV) hoặc HĐ đào tạo (HĐĐT) không.
+ */
+function isProbationOrTrainingContractType(loaiHd) {
+  const upper = String(loaiHd || '').trim().toUpperCase();
+  if (!upper) return false;
+  return (
+    upper === 'HĐTV' ||
+    upper === 'HDTV' ||
+    upper === 'HĐĐT' ||
+    upper === 'HDDT' ||
+    upper.includes('THỬ VIỆC') ||
+    upper.includes('THU VIEC') ||
+    upper.includes('ĐÀO TẠO') ||
+    upper.includes('DAO TAO')
+  );
+}
+
+/**
+ * Helper: Tính ngày ký hợp đồng cố định = Ngày bắt đầu hợp đồng trừ đi 1 ngày (DD/MM/YYYY).
+ */
+function computeContractSignDate(startDateRaw) {
+  const s = String(startDateRaw || '').trim();
+  if (!s) return '';
+  let d = 0;
+  let m = 0;
+  let y = 0;
+  const dmy = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+  const ymd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
+  if (dmy) {
+    d = Number(dmy[1]);
+    m = Number(dmy[2]);
+    y = Number(dmy[3]);
+  } else if (ymd) {
+    y = Number(ymd[1]);
+    m = Number(ymd[2]);
+    d = Number(ymd[3]);
+  }
+  if (!d || !m || !y) return '';
+  const date = new Date(y, m - 1, d);
+  if (isNaN(date.getTime())) return '';
+  date.setDate(date.getDate() - 1);
+  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
+}
+
+/**
+ * Helper: Trả về ngày ký cố định theo loại hợp đồng:
+ * - HĐLĐXĐTH: ngày bắt đầu hợp đồng trừ 1 ngày
+ * - HĐTV / HĐĐT: ngày bắt đầu vào làm
+ * - Loại khác: fallback về ngày ký đã lưu
+ */
+function resolveFixedContractSignDate(loaiHd, startDateRaw, joinDateRaw, fallbackSignDate) {
+  const start = String(startDateRaw || '').trim();
+  const join = String(joinDateRaw || '').trim();
+  const fallback = String(fallbackSignDate || '').trim();
+  if (isFixedTermContractType(loaiHd)) {
+    return computeContractSignDate(start || join) || fallback || start || join || '';
+  }
+  if (isProbationOrTrainingContractType(loaiHd)) {
+    return join || start || fallback || '';
+  }
+  return fallback || join || start || '';
+}
+
+/**
  * Helper: Sinh số hợp đồng (ưu tiên số chỉ định, kế đến là 4 số cuối MSNV, cuối cùng mới dùng sequence tăng dần).
  */
 async function generateNextContractNumber(client, preferredNumber, fallbackMsnv) {
@@ -1592,7 +1673,8 @@ router.get('/contracts', async (req, res) => {
           c.created_at AS "createdAt",
           c.updated_at AS "updatedAt",
           e.photo_url AS "photoUrl",
-          e.tinh_trang AS "employeeStatus"
+          e.tinh_trang AS "employeeStatus",
+          COALESCE(NULLIF(e.ngay_vao, ''), NULLIF(e.join_date, ''), '') AS "joinDate"
         FROM contracts c
         LEFT JOIN employees e ON c.employee_id = e.id
 
@@ -1633,7 +1715,8 @@ router.get('/contracts', async (req, res) => {
           e.created_at AS "createdAt",
           e.updated_at AS "updatedAt",
           e.photo_url AS "photoUrl",
-          e.tinh_trang AS "employeeStatus"
+          e.tinh_trang AS "employeeStatus",
+          COALESCE(NULLIF(e.ngay_vao, ''), NULLIF(e.join_date, ''), '') AS "joinDate"
         FROM employees e
         WHERE (
           e.da_ky_hop_dong = true
@@ -1665,7 +1748,16 @@ router.get('/contracts', async (req, res) => {
         "contractNumber" DESC,
         id DESC`
     );
-    res.json({ success: true, contracts: result.rows });
+    const contracts = result.rows.map((row) => {
+      const fixedSign = resolveFixedContractSignDate(
+        row.contractType,
+        row.startDate,
+        row.joinDate,
+        row.signDate
+      );
+      return fixedSign ? { ...row, signDate: fixedSign } : row;
+    });
+    res.json({ success: true, contracts });
   } catch (err) {
     console.error('Lỗi GET /contracts:', err);
     res.status(500).json({ success: false, error: err.message });
@@ -1712,7 +1804,16 @@ router.get('/contracts/:employeeId/history', async (req, res) => {
         created_at DESC`,
       [employeeId]
     );
-    res.json({ success: true, contracts: result.rows });
+    const contracts = result.rows.map((row) => {
+      const fixedSign = resolveFixedContractSignDate(
+        row.contractType,
+        row.startDate,
+        row.joinDate,
+        row.signDate
+      );
+      return fixedSign ? { ...row, signDate: fixedSign } : row;
+    });
+    res.json({ success: true, contracts });
   } catch (err) {
     console.error('Lỗi GET /contracts/:employeeId/history:', err);
     res.status(500).json({ success: false, error: err.message });
@@ -2823,6 +2924,12 @@ router.post('/employees/batch-upsert', async (req, res) => {
             const contractTypeName = resolveContractTypeName(contractType);
             const contractStatus = f.tinhTrang === 'Nghỉ việc' ? 'Đã chấm dứt' : 'Hiệu lực';
             const startDate = (f.tuNgay || f.ngayVao || f.joinDate || '').trim() || todaySignStr;
+            const resolvedSignDate = resolveFixedContractSignDate(
+              contractType,
+              startDate,
+              f.ngayVao || f.joinDate,
+              (rawEmp.ngayKyHopDong || '').toString().trim()
+            );
 
             await client.query(
               `INSERT INTO contracts (
@@ -2851,7 +2958,7 @@ router.post('/employees/batch-upsert', async (req, res) => {
                 f.ngachLuong || '',
                 f.phongBanCon || f.department || f.phongBan || '',
                 f.chucVu || f.congViec || '',
-                (rawEmp.ngayKyHopDong || '').toString().trim(),
+                resolvedSignDate,
                 f.ownerId || WORKSPACE_ID,
               ]
             );

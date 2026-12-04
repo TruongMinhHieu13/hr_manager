@@ -54,6 +54,7 @@ import {
   mergeEmployeeData,
   buildContractDocumentOverrides,
   getContractNumberFromMsnv,
+  resolveFixedContractSignDate,
   cleanVietnameseDiacritics,
   SYSTEM_VARIABLES,
   VARIABLE_CATEGORIES,
@@ -350,7 +351,12 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
         duration: emp.thoiHan || defaultDuration,
         startDate: emp.tuNgay || emp.ngayVao,
         endDate: emp.denNgay,
-        signDate: emp.ngayKyHopDong || emp.ngayVao || emp.joinDate || emp.tuNgay || '',
+        signDate: resolveFixedContractSignDate(
+          emp.loaiHd,
+          emp.tuNgay,
+          emp.ngayVao || emp.joinDate,
+          emp.ngayKyHopDong
+        ),
         note: `Tạo từ mẫu: ${selectedTemplate?.name || 'Mẫu văn bản'}`,
       }));
 

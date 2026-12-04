@@ -637,9 +637,12 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
     setErrorMsg('');
   };
 
-  // Người dùng thay đổi cột Lương thủ công
-  const handleSalaryColChange = (newColIdx: number) => {
-    setSelectedSalaryCol(newColIdx);
+  const reExtractWithSelectedCols = (overrides: {
+    salaryCol?: number;
+    bacCol?: number;
+    ngachCol?: number;
+    chucVuCol?: number;
+  }) => {
     if (!workbookRef.current || !selectedSheet || !sheetRangeState) return;
     const ws = workbookRef.current.Sheets[selectedSheet];
     if (!ws) return;
@@ -647,10 +650,10 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
     extractRowsWithColumns(
       ws,
       selectedMsnvCol,
-      newColIdx,
-      selectedBacCol,
-      selectedNgachCol,
-      selectedChucVuCol,
+      overrides.salaryCol ?? selectedSalaryCol,
+      overrides.bacCol ?? selectedBacCol,
+      overrides.ngachCol ?? selectedNgachCol,
+      overrides.chucVuCol ?? selectedChucVuCol,
       -1,
       -1,
       -1,
@@ -659,78 +662,30 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
       dataStartRowState,
       sheetRangeState
     );
+  };
+
+  // Người dùng thay đổi cột Lương thủ công
+  const handleSalaryColChange = (newColIdx: number) => {
+    setSelectedSalaryCol(newColIdx);
+    reExtractWithSelectedCols({ salaryCol: newColIdx });
   };
 
   // Người dùng thay đổi cột Bậc thủ công
   const handleBacColChange = (newColIdx: number) => {
     setSelectedBacCol(newColIdx);
-    if (!workbookRef.current || !selectedSheet || !sheetRangeState) return;
-    const ws = workbookRef.current.Sheets[selectedSheet];
-    if (!ws) return;
-
-    extractRowsWithColumns(
-      ws,
-      selectedMsnvCol,
-      selectedSalaryCol,
-      newColIdx,
-      selectedNgachCol,
-      selectedChucVuCol,
-      -1,
-      -1,
-      -1,
-      -1,
-      -1,
-      dataStartRowState,
-      sheetRangeState
-    );
+    reExtractWithSelectedCols({ bacCol: newColIdx });
   };
 
   // Người dùng thay đổi cột Ngạch thủ công
   const handleNgachColChange = (newColIdx: number) => {
     setSelectedNgachCol(newColIdx);
-    if (!workbookRef.current || !selectedSheet || !sheetRangeState) return;
-    const ws = workbookRef.current.Sheets[selectedSheet];
-    if (!ws) return;
-
-    extractRowsWithColumns(
-      ws,
-      selectedMsnvCol,
-      selectedSalaryCol,
-      selectedBacCol,
-      newColIdx,
-      selectedChucVuCol,
-      -1,
-      -1,
-      -1,
-      -1,
-      -1,
-      dataStartRowState,
-      sheetRangeState
-    );
+    reExtractWithSelectedCols({ ngachCol: newColIdx });
   };
 
   // Người dùng thay đổi cột Chức vụ thủ công
   const handleChucVuColChange = (newColIdx: number) => {
     setSelectedChucVuCol(newColIdx);
-    if (!workbookRef.current || !selectedSheet || !sheetRangeState) return;
-    const ws = workbookRef.current.Sheets[selectedSheet];
-    if (!ws) return;
-
-    extractRowsWithColumns(
-      ws,
-      selectedMsnvCol,
-      selectedSalaryCol,
-      selectedBacCol,
-      selectedNgachCol,
-      newColIdx,
-      -1,
-      -1,
-      -1,
-      -1,
-      -1,
-      dataStartRowState,
-      sheetRangeState
-    );
+    reExtractWithSelectedCols({ chucVuCol: newColIdx });
   };
 
   // Xử lý khi chọn file Excel

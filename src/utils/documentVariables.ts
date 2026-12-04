@@ -116,6 +116,86 @@ export function parseVietnameseDateParts(
 }
 
 /**
+ * Kiểm tra loại hợp đồng có phải là HĐLĐ xác định thời hạn (HĐLĐXĐTH / HĐXĐTH) không.
+ */
+export function isFixedTermContractType(loaiHd?: string | null): boolean {
+  const upper = String(loaiHd || '').trim().toUpperCase();
+  if (!upper) return false;
+  return (
+    upper === 'HĐXĐTH' ||
+    upper === 'HDXDTH' ||
+    upper === 'HĐLĐXĐTH' ||
+    upper === 'HDLDXDTH' ||
+    ((upper.includes('XÁC ĐỊNH THỜI HẠN') || upper.includes('XAC DINH THOI HAN')) &&
+      !upper.includes('KHÔNG') &&
+      !upper.includes('KHONG'))
+  );
+}
+
+/**
+ * Kiểm tra loại hợp đồng có phải là HĐ thử việc (HĐTV) hoặc HĐ đào tạo (HĐĐT) không.
+ */
+export function isProbationOrTrainingContractType(loaiHd?: string | null): boolean {
+  const upper = String(loaiHd || '').trim().toUpperCase();
+  if (!upper) return false;
+  return (
+    upper === 'HĐTV' ||
+    upper === 'HDTV' ||
+    upper === 'HĐĐT' ||
+    upper === 'HDDT' ||
+    upper.includes('THỬ VIỆC') ||
+    upper.includes('THU VIEC') ||
+    upper.includes('ĐÀO TẠO') ||
+    upper.includes('DAO TAO')
+  );
+}
+
+/**
+ * Trả về ngày ký cố định theo loại hợp đồng:
+ * - HĐLĐXĐTH: ngày bắt đầu hợp đồng trừ 1 ngày
+ * - HĐTV / HĐĐT: ngày bắt đầu vào làm
+ * - Loại khác: ưu tiên ngayKyHopDong -> ngày vào làm -> ngày bắt đầu
+ */
+export function resolveFixedContractSignDate(
+  loaiHd?: string | null,
+  startDateRaw?: string | null,
+  joinDateRaw?: string | null,
+  fallbackSignDate?: string | null
+): string {
+  const start = String(startDateRaw || '').trim();
+  const join = String(joinDateRaw || '').trim();
+  const fallback = String(fallbackSignDate || '').trim();
+
+  if (isFixedTermContractType(loaiHd)) {
+    return computeContractSignDate(start || join) || fallback || start || join || '';
+  }
+  if (isProbationOrTrainingContractType(loaiHd)) {
+    return join || start || fallback || '';
+  }
+  return fallback || join || start || '';
+}
+
+/**
+ * Tính ngày ký hợp đồng cố định = Ngày bắt đầu hợp đồng trừ đi 1 ngày (định dạng DD/MM/YYYY).
+ * Ví dụ: 03/12/2026 -> 02/12/2026.
+ */
+export function computeContractSignDate(startDateRaw?: string | null): string {
+  const parts = parseVietnameseDateParts(startDateRaw || '');
+  if (!parts) return '';
+  const day = Number(parts.d);
+  const month = Number(parts.m);
+  const year = Number(parts.y);
+  if (!day || !month || !year) return '';
+  const date = new Date(year, month - 1, day);
+  if (isNaN(date.getTime())) return '';
+  date.setDate(date.getDate() - 1);
+  const dd = String(date.getDate()).padStart(2, '0');
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const yyyy = String(date.getFullYear());
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+/**
  * Chuẩn hóa dấu tiếng Việt NFC & sửa lỗi gõ tách rời
  */
 export function cleanVietnameseDiacritics(str: string): string {
@@ -282,7 +362,12 @@ export function buildEmployeeReplacements(
   }
 
   const joinDateVal = emp.ngayVao || emp.joinDate || '';
-  const signDateVal = emp.ngayKyHopDong || joinDateVal || emp.tuNgay || '';
+  const signDateVal = resolveFixedContractSignDate(
+    emp.loaiHd,
+    emp.tuNgay,
+    joinDateVal,
+    emp.ngayKyHopDong
+  );
   const signDateParts = parseVietnameseDateParts(signDateVal);
   const signDateTextVal = signDateParts
     ? `ngày ${signDateParts.d} tháng ${signDateParts.m} năm ${signDateParts.y}`
@@ -597,13 +682,12 @@ export function buildContractDocumentOverrides(
     '{so_hd}': contractNumber,
   };
 
-  const signDateRaw = (
-    emp.ngayKyHopDong ||
-    emp.ngayVao ||
-    emp.joinDate ||
-    emp.tuNgay ||
-    ''
-  ).trim();
+  const signDateRaw = resolveFixedContractSignDate(
+    emp.loaiHd,
+    emp.tuNgay,
+    emp.ngayVao || emp.joinDate,
+    emp.ngayKyHopDong
+  );
 
   const parsed = parseVietnameseDateParts(signDateRaw);
   if (parsed) {

@@ -50,6 +50,7 @@ import { NotificationModal, NotificationStat } from './NotificationModal';
 import { exportStyledExcelTable } from '../utils/excelExport';
 import { ErrorBoundary } from './ErrorBoundary';
 import { isContractTerminated } from '../utils/employeeUtils';
+import { resolveFixedContractSignDate } from '../utils/documentVariables';
 
 function parseDateTimestamp(dateStr?: unknown): number {
   if (!dateStr) return -1;
@@ -389,7 +390,12 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
           ngachLuong: emp.ngachLuong || '',
           department: emp.phongBanCon || emp.department || emp.phongBan || '',
           position: emp.chucVu || emp.congViec || '',
-          signDate: emp.ngayKyHopDong || emp.ngayVao || emp.joinDate || emp.tuNgay || '',
+          signDate: resolveFixedContractSignDate(
+            emp.loaiHd || (isTraining ? 'HĐĐT' : isFixedTerm ? 'HĐXĐTH' : 'HĐTV'),
+            emp.tuNgay,
+            emp.ngayVao || emp.joinDate,
+            emp.ngayKyHopDong
+          ),
           isSigned: Boolean(emp.daKyHopDong),
           ownerId: emp.ownerId || '',
           photoUrl: emp.photoUrl || '',
@@ -750,20 +756,24 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     });
   };
 
-  // Lấy ngày ký mặc định (ưu tiên ngày ký đã lưu -> ngày vào -> ngày bắt đầu)
+  // Lấy ngày ký mặc định cố định theo loại hợp đồng:
+  // - HĐLĐXĐTH: ngày bắt đầu hợp đồng trừ 1 ngày
+  // - HĐTV / HĐĐT: ngày bắt đầu vào làm
   const getDefaultSignDate = useCallback(
     (contract: ContractRecord): string => {
       const emp = employeeMap.get(contract.employeeId);
-      return (
-        (contract.signDate || '').trim() ||
-        (emp?.ngayKyHopDong || '').trim() ||
-        (emp?.ngayVao || '').trim() ||
-        (emp?.joinDate || '').trim() ||
-        (contract.startDate || '').trim() ||
-        ''
+      const effectiveType =
+        contract.contractType ||
+        emp?.loaiHd ||
+        (isTraining ? 'HĐĐT' : isFixedTerm ? 'HĐXĐTH' : 'HĐTV');
+      return resolveFixedContractSignDate(
+        effectiveType,
+        contract.startDate || emp?.tuNgay,
+        emp?.ngayVao || emp?.joinDate,
+        contract.signDate || emp?.ngayKyHopDong
       );
     },
-    [employeeMap]
+    [employeeMap, isFixedTerm, isTraining]
   );
 
   // Mở modal nhập Lương + Bậc + Ngạch + Ngày ký cho 1 hợp đồng

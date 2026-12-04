@@ -17,6 +17,7 @@ import {
   Filter,
 } from 'lucide-react';
 import { Employee } from '../types';
+import { resolveFixedContractSignDate } from '../utils/documentVariables';
 import { compressImageTo3x4DataUrl } from './EmployeeManagementView';
 import { VIETSUN_LOGO_BASE64 } from '../utils/vietsunLogoBase64';
 import { EMPLOYEE_TEMPLATE_EXCEL_BASE64 } from '../utils/employeeTemplateBase64';
@@ -146,6 +147,8 @@ export interface ParsedExcelRow {
   soHd?: string;
   tuNgay?: string;
   denNgay?: string;
+  ngayKyHopDong?: string;
+  daKyHopDong?: boolean;
   khoi2?: string;
   chucVu?: string;
   extraData?: Record<string, unknown>;
@@ -208,6 +211,7 @@ interface RawExtractedRow {
   soHd: string;
   tuNgay: string;
   denNgay: string;
+  ngayKyHopDong: string;
   khoi2: string;
   chucVu: string;
   extraData: Record<string, unknown>;
@@ -874,6 +878,13 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         soHd: row.soHd || existingEmp?.soHd,
         tuNgay: row.tuNgay || existingEmp?.tuNgay,
         denNgay: row.denNgay || existingEmp?.denNgay,
+        ngayKyHopDong:
+          resolveFixedContractSignDate(
+            row.loaiHd || existingEmp?.loaiHd,
+            row.tuNgay || existingEmp?.tuNgay,
+            row.ngayVao || dateClean || existingEmp?.ngayVao || existingEmp?.joinDate,
+            existingEmp?.ngayKyHopDong
+          ) || existingEmp?.ngayKyHopDong,
         khoi2: row.khoi2 || existingEmp?.khoi2,
         chucVu: row.chucVu || existingEmp?.chucVu,
         extraData: row.extraData || existingEmp?.extraData,
@@ -1405,6 +1416,7 @@ export const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
         soHd: colSoHd >= 0 ? readCellText(worksheet, r, colSoHd) : '',
         tuNgay: colTuNgay >= 0 ? readCellDate(worksheet, r, colTuNgay, tuNgayMonthFirst) : '',
         denNgay: colDenNgay >= 0 ? readCellDate(worksheet, r, colDenNgay, denNgayMonthFirst) : '',
+        ngayKyHopDong: '',
         khoi2: colKhoi2 >= 0 ? readCellText(worksheet, r, colKhoi2) : '',
         chucVu: colChucVu >= 0 ? readCellText(worksheet, r, colChucVu) : '',
         extraData: {},
