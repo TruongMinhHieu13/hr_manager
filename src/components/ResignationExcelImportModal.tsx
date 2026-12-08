@@ -20,17 +20,28 @@ import { Employee, RESIGNATION_REASONS } from '../types';
 import { api } from '../api';
 import { fileToBase64, rbacApi } from '../rbacApi';
 
+export type ResignationImportMode = 'current' | 'pre_software';
+
 export interface ResignationExcelImportModalProps {
   isOpen: boolean;
   onClose: () => void;
   employees: Employee[];
-  onSuccess: (updatedCount: number, skippedCount: number, notFoundMsnvs: string[]) => Promise<void> | void;
+  initialMode?: ResignationImportMode;
+  onSuccess: (
+    updatedCount: number,
+    skippedCount: number,
+    notFoundMsnvs: string[],
+    createdCount?: number,
+    mode?: ResignationImportMode
+  ) => Promise<void> | void;
   onUpdateEmployee?: (id: string, updates: Partial<Employee>) => Promise<unknown>;
 }
 
 export interface ParsedResignationRow {
   rowNumber: number;
   msnv: string;
+  ho?: string;
+  ten?: string;
   fullName: string;
   donVi: string;
   viTri: string;
@@ -41,6 +52,7 @@ export interface ParsedResignationRow {
 
   // Đối chiếu nhân sự
   matchedEmployee?: Employee;
+  isNewEmployee?: boolean;
   status: 'matched' | 'skipped';
   statusMessage: string;
   selected: boolean;
@@ -121,9 +133,11 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
   isOpen,
   onClose,
   employees,
+  initialMode = 'current',
   onSuccess,
   onUpdateEmployee,
 }) => {
+  const [importMode, setImportMode] = useState<ResignationImportMode>(initialMode);
   const [file, setFile] = useState<File | null>(null);
   const [fileName, setFileName] = useState('');
   const [isParsing, setIsParsing] = useState(false);
@@ -141,6 +155,7 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
   // Reset khi mở lại modal
   React.useEffect(() => {
     if (isOpen) {
+      setImportMode(initialMode);
       setFile(null);
       setFileName('');
       setParsedRows([]);
@@ -148,7 +163,43 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
       setFilterMode('all');
       setSearchQuery('');
     }
-  }, [isOpen]);
+  }, [isOpen, initialMode]);
+
+  const handleModeChange = (nextMode: ResignationImportMode) => {
+    setImportMode(nextMode);
+    setParsedRows((prev) =>
+      prev.map((row) => {
+        if (nextMode === 'pre_software') {
+          const isNew = !row.matchedEmployee;
+          return {
+            ...row,
+            isNewEmployee: isNew,
+            status: 'matched',
+            statusMessage: isNew
+              ? 'Thêm mới vào DS nhân viên (Đã nghỉ việc) & Hoàn thành'
+              : 'Cập nhật DS nhân viên (Đã nghỉ việc) & Hoàn thành',
+            selected: true,
+          };
+        }
+        if (row.matchedEmployee) {
+          return {
+            ...row,
+            isNewEmployee: false,
+            status: 'matched',
+            statusMessage: 'Hợp lệ: Sẽ chấm dứt HĐ & đưa qua đơn xin nghỉ việc',
+            selected: true,
+          };
+        }
+        return {
+          ...row,
+          isNewEmployee: false,
+          status: 'skipped',
+          statusMessage: 'Bỏ qua: Không tìm thấy MSNV trong hệ thống (Không thêm mới)',
+          selected: false,
+        };
+      })
+    );
+  };
 
   // Tải file Excel mẫu đúng 100% định dạng "DANH SÁCH GIẢM" đã lưu sẵn
   const handleDownloadSample = async () => {
@@ -391,6 +442,8 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
           results.push({
             rowNumber: r + 1,
             msnv: rawMsnv,
+            ho: hoVal || matchedEmp.ho || '',
+            ten: tenVal || matchedEmp.ten || '',
             fullName: matchedEmp.fullName || fullNameInFile,
             donVi: matchedEmp.donVi || donViInFile || 'CÔNG TY CỔ PHẦN ĐẦU TƯ MẶT TRỜI VIỆT - CN ĐỒNG NAI',
             viTri: matchedEmp.congViec || matchedEmp.jobTitle || matchedEmp.department || viTriInFile || 'Công nhân may',
@@ -399,8 +452,31 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
             lyDo: lyDoFound,
             thangBaoCao: thangBaoCaoInFile,
             matchedEmployee: matchedEmp,
+            isNewEmployee: false,
             status: 'matched',
-            statusMessage: 'Hợp lệ: Sẽ chấm dứt HĐ & đưa qua đơn xin nghỉ việc',
+            statusMessage:
+              importMode === 'pre_software'
+                ? 'Cập nhật DS nhân viên (Đã nghỉ việc) & Hoàn thành'
+                : 'Hợp lệ: Sẽ chấm dứt HĐ & đưa qua đơn xin nghỉ việc',
+            selected: true,
+          });
+        } else if (importMode === 'pre_software') {
+          results.push({
+            rowNumber: r + 1,
+            msnv: rawMsnv,
+            ho: hoVal,
+            ten: tenVal,
+            fullName: fullNameInFile || rawMsnv,
+            donVi: donViInFile || 'CÔNG TY CỔ PHẦN ĐẦU TƯ MẶT TRỜI VIỆT - CN ĐỒNG NAI',
+            viTri: viTriInFile || 'Công nhân may',
+            ngayNghi: ngayNghiInFile || '',
+            ngayHenTraLuong: ngayHenTraLuongInFile || '',
+            lyDo: lyDoFound,
+            thangBaoCao: thangBaoCaoInFile,
+            matchedEmployee: undefined,
+            isNewEmployee: true,
+            status: 'matched',
+            statusMessage: 'Thêm mới vào DS nhân viên (Đã nghỉ việc) & Hoàn thành',
             selected: true,
           });
         } else {
@@ -408,6 +484,8 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
           results.push({
             rowNumber: r + 1,
             msnv: rawMsnv,
+            ho: hoVal,
+            ten: tenVal,
             fullName: fullNameInFile || '—',
             donVi: donViInFile || '—',
             viTri: viTriInFile || '—',
@@ -416,6 +494,7 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
             lyDo: lyDoFound,
             thangBaoCao: thangBaoCaoInFile,
             matchedEmployee: undefined,
+            isNewEmployee: false,
             status: 'skipped',
             statusMessage: 'Bỏ qua: Không tìm thấy MSNV trong hệ thống (Không thêm mới)',
             selected: false,
@@ -512,6 +591,8 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
 
       const items = rowsToProcess.map((r) => ({
         msnv: r.msnv,
+        ho: r.ho || '',
+        ten: r.ten || '',
         fullName: r.fullName,
         donVi: r.donVi,
         viTri: r.viTri,
@@ -522,16 +603,17 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
       }));
 
       // Gọi API batch xử lý đồng thời chấm dứt hợp đồng và tạo đơn nghỉ việc
-      const res = await api.batchTerminateAndResign(items);
+      const res = await api.batchTerminateAndResign(items, importMode);
       importOk = true;
       updatedCountVal = res.updatedCount || items.length;
+      const empStatusLabel = importMode === 'pre_software' ? 'Đã nghỉ việc' : 'Nghỉ việc';
 
       // Cập nhật lại state của nhân viên trên giao diện nếu có onUpdateEmployee
       if (onUpdateEmployee) {
         for (const row of rowsToProcess) {
           if (row.matchedEmployee) {
             await onUpdateEmployee(row.matchedEmployee.id, {
-              tinhTrang: 'Nghỉ việc',
+              tinhTrang: empStatusLabel,
               trangThaiHopDong: 'Hết hiệu lực',
               denNgay: row.ngayNghi || row.matchedEmployee.denNgay,
               extraData: {
@@ -542,13 +624,20 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
                 nhomLyDo: row.lyDo,
                 thangBaoCao: row.thangBaoCao,
                 tinhTrangHopDong: 'Hết hiệu lực',
+                ...(importMode === 'pre_software' ? { isPreSoftwareResigned: true } : {}),
               },
             });
           }
         }
       }
 
-      await onSuccess(res.updatedCount, stats.skipped, res.notFoundMsnvs || []);
+      await onSuccess(
+        res.updatedCount,
+        stats.skipped,
+        res.notFoundMsnvs || [],
+        res.createdEmployeesCount || 0,
+        importMode
+      );
       onClose();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Có lỗi xảy ra khi thực hiện import';
@@ -559,7 +648,10 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
         const fileBase64 = selectedFileRef.current ? await fileToBase64(selectedFileRef.current) : '';
         await rbacApi.recordImportHistory({
           moduleCode: 'resignation',
-          moduleName: 'Nhân viên nghỉ việc',
+          moduleName:
+            importMode === 'pre_software'
+              ? 'Nhân viên đã nghỉ trước khi làm phần mềm'
+              : 'Nhân viên nghỉ việc',
           originalFileName: selectedFileRef.current?.name || fileName || 'resignation_import.xlsx',
           fileBase64,
           fileMimeType: selectedFileRef.current?.type || '',
@@ -574,7 +666,7 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
             rowNumber: r.rowNumber,
             recordIdentifier: r.msnv || r.fullName || '',
             status: (importOk && r.status === 'matched' ? 'success' : 'failed') as 'success' | 'failed',
-            errorMessage: !importOk ? importErrMsg : r.errorReason || '',
+            errorMessage: !importOk ? importErrMsg : r.status === 'skipped' ? r.statusMessage : '',
           })),
         });
       } catch {}
@@ -595,10 +687,14 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                Nhập Danh Sách Giảm Lao Động Từ Excel
+                {importMode === 'pre_software'
+                  ? 'Import Nhân Viên Đã Nghỉ Từ Trước Khi Làm Phần Mềm'
+                  : 'Nhập Danh Sách Giảm Lao Động Từ Excel'}
               </h2>
               <p className="text-xs text-slate-500">
-                Kiểm tra MSNV, chấm dứt hợp đồng nhân viên và đưa qua đơn nghỉ việc với trạng thái Đang thực hiện
+                {importMode === 'pre_software'
+                  ? 'Dùng cùng mẫu Excel danh sách giảm: Thêm vào DS nhân viên với trạng thái Đã nghỉ việc và chuyển đơn sang Hoàn thành luôn'
+                  : 'Kiểm tra MSNV, chấm dứt hợp đồng nhân viên và đưa qua đơn nghỉ việc với trạng thái Đang thực hiện'}
               </p>
             </div>
           </div>
@@ -625,6 +721,49 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
 
         {/* Body Modal */}
         <div className="p-6 overflow-y-auto flex-1 space-y-5">
+          {/* Chọn loại Import */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => handleModeChange('current')}
+              className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
+                importMode === 'current'
+                  ? 'bg-blue-50/80 border-blue-500 ring-1 ring-blue-500'
+                  : 'bg-white border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900">Nhân viên nghỉ việc (Hiện tại)</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-700">
+                  Đang thực hiện
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Chỉ xử lý MSNV đã có trong hệ thống, chấm dứt HĐ và tạo đơn ở trạng thái Đang thực hiện.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleModeChange('pre_software')}
+              className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
+                importMode === 'pre_software'
+                  ? 'bg-indigo-50/80 border-indigo-500 ring-1 ring-indigo-500'
+                  : 'bg-white border-slate-200 hover:border-slate-300'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-900">Đã nghỉ từ trước khi làm phần mềm</span>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                  Hoàn thành luôn
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Thêm vào DS nhân viên với trạng thái Đã nghỉ việc và chuyển đơn sang Hoàn thành luôn.
+              </p>
+            </button>
+          </div>
+
           {/* Vùng chọn / kéo thả File */}
           <div className="bg-slate-50 border-2 border-dashed border-slate-200 hover:border-blue-400 rounded-2xl p-6 transition-all text-center">
             <input
@@ -680,7 +819,11 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
                 </div>
                 <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 flex items-center justify-between">
                   <div>
-                    <span className="text-[11px] text-emerald-700 font-medium">Hợp lệ (Sẽ chấm dứt HĐ & tạo đơn)</span>
+                    <span className="text-[11px] text-emerald-700 font-medium">
+                      {importMode === 'pre_software'
+                        ? 'Hợp lệ (Thêm/Cập nhật Đã nghỉ việc & Hoàn thành)'
+                        : 'Hợp lệ (Sẽ chấm dứt HĐ & tạo đơn)'}
+                    </span>
                     <p className="text-base font-bold text-emerald-800 mt-0.5">{stats.matched} nhân sự</p>
                   </div>
                   <UserCheck className="w-6 h-6 text-emerald-500" />
@@ -823,10 +966,23 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
                           </td>
                           <td className="py-2.5 px-3 text-center">
                             {row.status === 'matched' ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                                <Check className="w-3 h-3 text-emerald-600" />
-                                <span>Hợp lệ</span>
-                              </span>
+                              row.isNewEmployee ? (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200"
+                                  title={row.statusMessage}
+                                >
+                                  <Check className="w-3 h-3 text-indigo-600" />
+                                  <span>Thêm mới (Đã nghỉ việc)</span>
+                                </span>
+                              ) : (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                  title={row.statusMessage}
+                                >
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                  <span>{importMode === 'pre_software' ? 'Cập nhật (Đã nghỉ việc)' : 'Hợp lệ'}</span>
+                                </span>
+                              )
                             ) : (
                               <span
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200"
@@ -875,7 +1031,9 @@ export const ResignationExcelImportModal: React.FC<ResignationExcelImportModalPr
               <span>
                 {isSubmitting
                   ? 'Đang xử lý...'
-                  : `Chấm dứt HĐ & Đưa qua đơn nghỉ việc (${stats.selectedCount})`}
+                  : importMode === 'pre_software'
+                    ? `Import đã nghỉ trước PM & Hoàn thành (${stats.selectedCount})`
+                    : `Chấm dứt HĐ & Đưa qua đơn nghỉ việc (${stats.selectedCount})`}
               </span>
             </button>
           </div>

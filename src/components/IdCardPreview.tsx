@@ -87,7 +87,7 @@ export const IdCardPreview: React.FC<IdCardPreviewProps> = ({
         className={`relative select-none ${showCropMarks ? 'outline outline-1 outline-dashed outline-slate-300' : ''} ${className}`}
         style={containerStyle}
       >
-        <div className="w-full h-full p-[2.6mm] box-border relative">
+        <div className="w-full h-full box-border relative">
           <div className="w-full h-full relative">
             {/* Content Layer (Aligned to the exact inner table coordinates) */}
             <div

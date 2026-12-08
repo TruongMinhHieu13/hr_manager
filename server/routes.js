@@ -1,6 +1,7 @@
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
+import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import { pool } from './db.js';
 import { convertDocxToFormattedHtml } from './docxParser.js';
@@ -10,6 +11,7 @@ import onboardingRouter from './onboardingRoutes.js';
 import trainingPlanRouter from './trainingPlanRoutes.js';
 import uniformRouter from './uniformRoutes.js';
 import rbacRouter from './rbacRoutes.js';
+import systemResetRouter from './systemResetRoutes.js';
 import {
   authenticate,
   filterSensitiveEmployeeFields,
@@ -50,6 +52,8 @@ router.use((req, res, next) => {
     required = ['resignation.restore'];
   } else if (p.startsWith('/employees/sync-vietsun')) {
     required = ['employee.sync_vietsun'];
+  } else if (p === '/employees/export-photos') {
+    required = ['employee.export'];
   } else if (p.startsWith('/employees/')) {
     if (m === 'PUT') required = ['employee.update', 'card.face_crop', 'expiring_contract.manage'];
     else if (m === 'PATCH') required = ['employee.update', 'contract.update'];
@@ -108,6 +112,8 @@ router.use(onboardingRouter);
 router.use(trainingPlanRouter);
 // Tích hợp router Quản lý cấp phát đồng phục
 router.use(uniformRouter);
+// Tích hợp router Reset toàn bộ dữ liệu dự án (chỉ ADMIN CHÍNH)
+router.use('/system-reset', systemResetRouter);
 
 // Chuẩn hóa tiếng Việt: xử lý triệt để lỗi tách dấu, lỗi VIQR, và chuẩn hóa Unicode sang dạng dựng sẵn NFC
 export function cleanVietnameseDiacritics(str) {
@@ -443,6 +449,155 @@ router.get('/workspace', async (req, res) => {
 // =============================================================================
 
 // Tạo mới hoặc cập nhật 1 nhân viên
+function parseDataUrlImage(dataUrl) {
+  const match = String(dataUrl || '').match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/s);
+  if (!match) return null;
+  const rawSubtype = match[1].toLowerCase();
+  const extMap = {
+    jpeg: 'jpg',
+    jpg: 'jpg',
+    png: 'png',
+    webp: 'webp',
+    gif: 'gif',
+    bmp: 'bmp',
+    'svg+xml': 'svg',
+  };
+  const ext = extMap[rawSubtype] || 'jpg';
+  const buffer = Buffer.from(match[2], 'base64');
+  if (!buffer || buffer.length === 0) return null;
+  return { buffer, ext };
+}
+
+async function resolveEmployeePhotoBuffer(photoUrl) {
+  const raw = String(photoUrl || '').trim();
+  if (!raw) return null;
+
+  if (raw.startsWith('data:image/')) {
+    return parseDataUrlImage(raw);
+  }
+
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const response = await fetch(raw, { signal: controller.signal });
+      clearTimeout(timer);
+      if (!response.ok) return null;
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      let ext = 'jpg';
+      if (contentType.includes('png')) ext = 'png';
+      else if (contentType.includes('webp')) ext = 'webp';
+      else if (contentType.includes('gif')) ext = 'gif';
+      const arrayBuf = await response.arrayBuffer();
+      const buffer = Buffer.from(arrayBuf);
+      return buffer.length > 0 ? { buffer, ext } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Local relative path inside public/ or project root
+  const cleanRel = raw.replace(/^\/+/, '').split('?')[0];
+  const rootDir = process.cwd();
+  const candidates = [
+    path.resolve(rootDir, 'public', cleanRel),
+    path.resolve(rootDir, cleanRel),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate.startsWith(rootDir + path.sep)) continue;
+    try {
+      const stat = await fs.promises.stat(candidate);
+      if (!stat.isFile()) continue;
+      const buffer = await fs.promises.readFile(candidate);
+      const ext = path.extname(candidate).replace(/^\./, '').toLowerCase() || 'jpg';
+      if (buffer.length > 0) return { buffer, ext };
+    } catch {
+      // ignore missing file
+    }
+  }
+  return null;
+}
+
+// Export tất cả hình ảnh nhân viên dưới dạng file .zip (tên file theo MSNV)
+router.get('/employees/export-photos', async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, msnv, photo_url
+       FROM employees
+       WHERE COALESCE(TRIM(photo_url), '') <> ''
+       ORDER BY msnv ASC, id ASC`
+    );
+
+    if (result.rowCount === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'Không có nhân viên nào có hình ảnh để xuất.',
+      });
+    }
+
+    const zip = new JSZip();
+    const usedNames = new Set();
+    let exportedCount = 0;
+
+    for (const row of result.rows) {
+      const resolved = await resolveEmployeePhotoBuffer(row.photo_url);
+      if (!resolved) continue;
+
+      const baseName = String(row.msnv || row.id || `emp_${exportedCount + 1}`)
+        .trim()
+        .replace(/[\\/:*?"<>|]/g, '_') || `emp_${exportedCount + 1}`;
+
+      let fileName = `${baseName}.${resolved.ext}`;
+      let suffix = 2;
+      while (usedNames.has(fileName.toLowerCase())) {
+        fileName = `${baseName}_${suffix}.${resolved.ext}`;
+        suffix += 1;
+      }
+      usedNames.add(fileName.toLowerCase());
+
+      zip.file(fileName, resolved.buffer, { compression: 'STORE' });
+      exportedCount += 1;
+    }
+
+    if (exportedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        error: 'Không tìm thấy dữ liệu hình ảnh hợp lệ để xuất.',
+      });
+    }
+
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const zipFileName = `Hinh_Nhan_Vien_${dateTag}.zip`;
+
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${zipFileName}"`);
+    res.setHeader('X-Exported-Count', String(exportedCount));
+    res.setHeader('Access-Control-Expose-Headers', 'X-Exported-Count, Content-Disposition');
+
+    const stream = zip.generateNodeStream({
+      type: 'nodebuffer',
+      streamFiles: true,
+      compression: 'STORE',
+    });
+
+    stream.on('error', (err) => {
+      console.error('Lỗi stream zip ảnh nhân viên:', err);
+      if (!res.headersSent) {
+        res.status(500).json({ success: false, error: 'Lỗi tạo file zip hình ảnh nhân viên.' });
+      } else {
+        res.end();
+      }
+    });
+
+    stream.pipe(res);
+  } catch (err) {
+    console.error('Lỗi GET /employees/export-photos:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ success: false, error: err.message || 'Lỗi xuất hình ảnh nhân viên.' });
+    }
+  }
+});
+
 router.post('/employees', async (req, res) => {
   try {
     const f = extractEmployeeFields(req.body);
@@ -1145,9 +1300,19 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
         note,
       } = alloc;
 
-      if (!employeeId || !contractNumber) continue;
+      if (!employeeId) continue;
 
-      const numVal = parseInt(contractNumber, 10);
+      const empLookupRes = await client.query(
+        `SELECT msnv FROM employees WHERE id = $1`,
+        [employeeId]
+      );
+      if (empLookupRes.rows.length === 0) continue;
+
+      const resolvedContractNumber =
+        String(contractNumber || '').trim() || getContractNumberFromMsnv(empLookupRes.rows[0].msnv);
+      if (!resolvedContractNumber) continue;
+
+      const numVal = parseInt(resolvedContractNumber, 10);
       if (!isNaN(numVal) && numVal > maxContractNum) {
         maxContractNum = numVal;
       }
@@ -1163,7 +1328,7 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
              updated_at = CURRENT_TIMESTAMP
          WHERE id = $3
          RETURNING ${EMPLOYEE_SELECT_FIELDS}`,
-        [String(contractNumber).trim(), requestedSignDate, employeeId, todaySignDate]
+        [resolvedContractNumber, requestedSignDate, employeeId, todaySignDate]
       );
 
       if (empRes.rows.length === 0) continue;
@@ -1171,50 +1336,91 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
       const finalSignDate = requestedSignDate || emp.ngayKyHopDong || emp.ngayVao || emp.joinDate || startDate || todaySignDate;
       updatedEmployees.push(emp);
 
-      // 2. Chuyển các hợp đồng 'Hiệu lực' cũ cùng loại hợp đồng thành 'Đã thay thế'
-      await client.query(
-        `UPDATE contracts
-         SET status = 'Đã thay thế', updated_at = CURRENT_TIMESTAMP
-         WHERE employee_id = $1 AND contract_type = $2 AND status = 'Hiệu lực'`,
-        [employeeId, contractType]
-      );
-
-      // 3. Thêm bản ghi hợp đồng mới vào bảng contracts
-      const contractId = 'ctr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
       const computedStart = startDate || emp.tuNgay || emp.ngayVao || new Date().toLocaleDateString('vi-VN');
       const computedEnd = endDate || emp.denNgay || '';
       const finalNote = note || `Tạo từ mẫu văn bản: ${templateName || contractTypeName}`;
 
-      await client.query(
-        `INSERT INTO contracts (
-           id, employee_id, msnv, full_name, contract_number,
-           contract_type, contract_type_name, duration,
-           start_date, end_date, status, note,
-           salary, probation_salary, bac_luong, ngach_luong,
-           department, position, sign_date, owner_id
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'Hiệu lực', $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
-        [
-          contractId,
-          employeeId,
-          emp.msnv || '',
-          emp.fullName || '',
-          String(contractNumber).trim(),
-          contractType,
-          contractTypeName,
-          duration,
-          computedStart,
-          computedEnd,
-          finalNote,
-          emp.luongChinhThuc || '',
-          emp.luongThuViec || '',
-          emp.bacLuong || '',
-          emp.ngachLuong || '',
-          emp.phongBanCon || emp.department || emp.phongBan || '',
-          emp.chucVu || emp.congViec || '',
-          finalSignDate,
-          emp.ownerId || WORKSPACE_ID,
-        ]
+      // 2. Nếu nhân viên đã có hợp đồng 'Hiệu lực' cùng loại nhưng chưa có số (hoặc trùng số vừa cấp),
+      // cập nhật trực tiếp bản ghi đó thay vì biến thành 'Đã thay thế' và tạo dòng trùng lặp.
+      const existingActiveSameRes = await client.query(
+        `SELECT id
+         FROM contracts
+         WHERE employee_id = $1
+           AND contract_type = $2
+           AND status = 'Hiệu lực'
+           AND (TRIM(COALESCE(contract_number, '')) = '' OR TRIM(COALESCE(contract_number, '')) = $3)
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [employeeId, contractType, resolvedContractNumber]
       );
+
+      if (existingActiveSameRes.rows.length > 0) {
+        const targetContractId = existingActiveSameRes.rows[0].id;
+        await client.query(
+          `UPDATE contracts
+           SET contract_number = $2,
+               contract_type_name = COALESCE(NULLIF($3, ''), contract_type_name),
+               duration = COALESCE(NULLIF($4, ''), duration),
+               start_date = COALESCE(NULLIF($5, ''), start_date),
+               end_date = COALESCE(NULLIF($6, ''), end_date),
+               note = $7,
+               sign_date = COALESCE(NULLIF($8, ''), sign_date),
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [
+            targetContractId,
+            resolvedContractNumber,
+            contractTypeName,
+            duration,
+            computedStart,
+            computedEnd,
+            finalNote,
+            finalSignDate,
+          ]
+        );
+      } else {
+        // Chuyển các hợp đồng 'Hiệu lực' cũ cùng loại (có số khác) thành 'Đã thay thế'
+        await client.query(
+          `UPDATE contracts
+           SET status = 'Đã thay thế', updated_at = CURRENT_TIMESTAMP
+           WHERE employee_id = $1 AND contract_type = $2 AND status = 'Hiệu lực'`,
+          [employeeId, contractType]
+        );
+
+        // 3. Thêm bản ghi hợp đồng mới vào bảng contracts
+        const contractId = 'ctr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+
+        await client.query(
+          `INSERT INTO contracts (
+             id, employee_id, msnv, full_name, contract_number,
+             contract_type, contract_type_name, duration,
+             start_date, end_date, status, note,
+             salary, probation_salary, bac_luong, ngach_luong,
+             department, position, sign_date, owner_id
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'Hiệu lực', $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+          [
+            contractId,
+            employeeId,
+            emp.msnv || '',
+            emp.fullName || '',
+            resolvedContractNumber,
+            contractType,
+            contractTypeName,
+            duration,
+            computedStart,
+            computedEnd,
+            finalNote,
+            emp.luongChinhThuc || '',
+            emp.luongThuViec || '',
+            emp.bacLuong || '',
+            emp.ngachLuong || '',
+            emp.phongBanCon || emp.department || emp.phongBan || '',
+            emp.chucVu || emp.congViec || '',
+            finalSignDate,
+            emp.ownerId || WORKSPACE_ID,
+          ]
+        );
+      }
     }
 
     // 4. Đồng bộ sequence contract_number_seq nếu số lớn nhất >= 1080
@@ -1278,21 +1484,33 @@ router.post('/contracts/toggle-signed', async (req, res) => {
           );
       if (empRes.rows.length > 0) {
         const emp = empRes.rows[0];
+        let contractNum = String(emp.soHd || '').trim();
+        if (!contractNum) {
+          const defaultFromMsnv = getContractNumberFromMsnv(emp.msnv);
+          if (defaultFromMsnv) {
+            contractNum = defaultFromMsnv;
+            emp.soHd = contractNum;
+            await client.query(
+              `UPDATE employees SET so_hd = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND TRIM(COALESCE(so_hd, '')) = ''`,
+              [empId, contractNum]
+            );
+          }
+        }
         updatedEmployees.push(emp);
 
-        const contractNum = String(emp.soHd || '').trim();
         if (isSigned) {
           const resolvedSignDate = explicitSignDate || emp.ngayKyHopDong || emp.ngayVao || emp.joinDate || todayFallback;
           const existingCtr = await client.query(
             `SELECT id FROM contracts
-             WHERE employee_id = $1 AND COALESCE(contract_number, '') = $2
+             WHERE employee_id = $1 AND (COALESCE(contract_number, '') = $2 OR (TRIM(COALESCE(contract_number, '')) = '' AND status = 'Hiệu lực'))
+             ORDER BY CASE WHEN COALESCE(contract_number, '') = $2 THEN 0 ELSE 1 END, created_at DESC
              LIMIT 1`,
             [empId, contractNum]
           );
           if (existingCtr.rowCount > 0) {
             await client.query(
-              `UPDATE contracts SET sign_date = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
-              [existingCtr.rows[0].id, resolvedSignDate]
+              `UPDATE contracts SET contract_number = COALESCE(NULLIF(TRIM(contract_number), ''), $2), sign_date = $3, updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
+              [existingCtr.rows[0].id, contractNum, resolvedSignDate]
             );
           } else {
             const ctrId = `ctr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -1708,7 +1926,19 @@ router.get('/contracts', async (req, res) => {
           COALESCE(e.ngach_luong, '') AS "ngachLuong",
           COALESCE(NULLIF(e.phong_ban_con, ''), NULLIF(e.department, ''), e.phong_ban, '') AS department,
           COALESCE(NULLIF(e.chuc_vu, ''), e.cong_viec, '') AS position,
-          COALESCE(NULLIF(e.ngay_ky_hop_dong, ''), NULLIF(e.ngay_vao, ''), NULLIF(e.join_date, ''), NULLIF(e.tu_ngay, ''), '') AS "signDate",
+          COALESCE(
+            NULLIF(e.ngay_ky_hop_dong, ''),
+            CASE
+              WHEN UPPER(TRIM(COALESCE(e.loai_hd, ''))) IN ('HĐTV', 'HĐĐT', 'HDDT')
+                OR e.loai_hd ILIKE '%thử việc%'
+                OR e.loai_hd ILIKE '%thu viec%'
+                OR e.loai_hd ILIKE '%đào tạo%'
+                OR e.loai_hd ILIKE '%dao tao%'
+              THEN COALESCE(NULLIF(e.ngay_vao, ''), NULLIF(e.join_date, ''), NULLIF(e.tu_ngay, ''), '')
+              ELSE ''
+            END,
+            ''
+          ) AS "signDate",
           COALESCE(e.da_ky_hop_dong, false) AS "isSigned",
           '{}'::jsonb AS "extraData",
           e.owner_id AS "ownerId",
@@ -1995,7 +2225,10 @@ router.put('/contracts/:id', async (req, res) => {
       }
       const emp = empRes.rows[0];
       const newContractId = `ctr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const contractNumber = body.contractNumber !== undefined ? String(body.contractNumber).trim() : (emp.so_hd || '');
+      const contractNumber =
+        body.contractNumber !== undefined
+          ? String(body.contractNumber).trim()
+          : (String(emp.so_hd || '').trim() || getContractNumberFromMsnv(emp.msnv));
       const contractType = body.contractType !== undefined ? String(body.contractType).trim() : (emp.loai_hd || 'HĐTV');
       const contractTypeName = body.contractTypeName !== undefined ? String(body.contractTypeName).trim() : contractType;
       const duration = body.duration !== undefined ? String(body.duration).trim() : (emp.thoi_han || '');
@@ -2248,12 +2481,28 @@ router.post('/employees/batch-update-salary-ranks', async (req, res) => {
           const isFixedTerm =
             loai === 'HĐXĐTH' ||
             loai === 'HDXDTH' ||
+            loai === 'HĐLĐXĐTH' ||
+            loai === 'HDLDXDTH' ||
             ((loai.includes('XÁC ĐỊNH THỜI HẠN') || loai.includes('XAC DINH THOI HAN')) &&
               !loai.includes('KHÔNG') &&
               !loai.includes('KHONG'));
           if (!isFixedTerm) {
             skippedMsnvs.push(rawMsnv);
             continue; // Bỏ qua nhân viên không thuộc HĐLĐ xác định thời hạn
+          }
+        } else if (contractType === 'indefinite') {
+          const isIndefinite =
+            loai === 'HĐKXĐ' ||
+            loai === 'HDKXD' ||
+            loai === 'HĐKXĐTH' ||
+            loai === 'HDKXDTH' ||
+            loai === 'HĐLĐKXĐTH' ||
+            loai === 'HDLDKXDTH' ||
+            loai.includes('KHÔNG XÁC ĐỊNH') ||
+            loai.includes('KHONG XAC DINH');
+          if (!isIndefinite) {
+            skippedMsnvs.push(rawMsnv);
+            continue; // Bỏ qua nhân viên không thuộc HĐLĐ không xác định thời hạn
           }
         }
       }
@@ -2273,7 +2522,7 @@ router.post('/employees/batch-update-salary-ranks', async (req, res) => {
       const finalChucVu = rawChucVu !== undefined ? String(rawChucVu).trim() : undefined;
 
       if (finalSalary !== undefined && finalSalary !== '') {
-        if (contractType === 'fixed_term') {
+        if (contractType === 'fixed_term' || contractType === 'indefinite') {
           updates.push(`luong_chinh_thuc = $${idx++}`);
         } else {
           updates.push(`luong_thu_viec = $${idx++}`);
@@ -2332,12 +2581,15 @@ router.post('/employees/batch-update-salary-ranks', async (req, res) => {
   }
 });
 
-// Chấm dứt hợp đồng hàng loạt từ file Excel & tạo đơn thôi việc (trạng thái 'Đang thực hiện')
-// MSNV không có trong hệ thống -> BỎ QUA, không thêm mới hay cập nhật
+// Chấm dứt hợp đồng hàng loạt từ file Excel & tạo đơn thôi việc
+// mode = 'current': Chỉ đối chiếu MSNV có sẵn, trạng thái đơn 'Đang thực hiện', MSNV không có -> bỏ qua
+// mode = 'pre_software': Nhân viên đã nghỉ từ trước khi làm phần mềm -> thêm mới vào DS nhân viên ('Đã nghỉ việc') nếu chưa có, trạng thái đơn 'Đã hoàn thành'
 router.post('/employees/batch-terminate-and-resign', async (req, res) => {
   const client = await pool.connect();
   try {
-    const { items } = req.body;
+    const { items, mode = 'current' } = req.body;
+    const isPreSoftware = mode === 'pre_software';
+
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ success: false, error: 'Danh sách chấm dứt hợp đồng trống' });
     }
@@ -2345,8 +2597,13 @@ router.post('/employees/batch-terminate-and-resign', async (req, res) => {
     await client.query('BEGIN');
 
     const updatedEmployees = [];
+    const createdEmployees = [];
     const notFoundMsnvs = [];
     const createdApplications = [];
+
+    const targetEmpStatus = isPreSoftware ? 'Đã nghỉ việc' : 'Nghỉ việc';
+    const targetAppStatus = isPreSoftware ? 'Đã hoàn thành' : 'Đang thực hiện';
+    const targetWorkflow = isPreSoftware ? 'Đã nghỉ trước khi làm phần mềm' : 'Quy trình bàn giao tiêu chuẩn';
 
     for (const item of items) {
       const rawMsnv = String(item.msnv || '').trim();
@@ -2363,52 +2620,124 @@ router.post('/employees/batch-terminate-and-resign', async (req, res) => {
         [rawMsnv, cleanMsnvNoZero]
       );
 
-      if (findRes.rows.length === 0) {
-        // "Còn các msnv trong danh sách bỏ qua không thêm mới hay cập nhật gì cả"
-        notFoundMsnvs.push(rawMsnv);
-        continue;
-      }
-
-      const emp = findRes.rows[0];
-      const ngayNghi = (item.ngayNghi || emp.den_ngay || '').trim();
+      let emp;
+      const ngayNghi = (item.ngayNghi || '').trim();
       const ngayHenTraLuong = (item.ngayHenTraLuong || '').trim();
       const lyDo = (item.lyDo || 'Duyệt theo đơn').trim();
       const thangBaoCao = (item.thangBaoCao || '').trim();
+
+      if (findRes.rows.length === 0) {
+        if (!isPreSoftware) {
+          // Chế độ thường: MSNV không có trong hệ thống -> bỏ qua
+          notFoundMsnvs.push(rawMsnv);
+          continue;
+        }
+
+        // Chế độ đã nghỉ trước khi làm phần mềm: Thêm mới vào danh sách nhân viên với trạng thái 'Đã nghỉ việc'
+        const itemFullName = String(item.fullName || '').trim() || rawMsnv;
+        let itemHo = String(item.ho || '').trim();
+        let itemTen = String(item.ten || '').trim();
+        if (!itemHo && !itemTen && itemFullName !== rawMsnv) {
+          const nameParts = itemFullName.split(/\s+/);
+          if (nameParts.length > 1) {
+            itemTen = nameParts.pop() || '';
+            itemHo = nameParts.join(' ');
+          } else {
+            itemTen = itemFullName;
+          }
+        }
+
+        const itemDonVi = String(item.donVi || 'CÔNG TY CỔ PHẦN ĐẦU TƯ MẶT TRỜI VIỆT - CN ĐỒNG NAI').trim();
+        const itemViTri = String(item.viTri || 'Công nhân may').trim();
+        const itemDepartment = (String(item.donVi || '').trim() || itemViTri || 'Chưa phân bổ').trim();
+        const newEmpId = `emp_${rawMsnv.replace(/[^a-zA-Z0-9_-]/g, '')}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+
+        const newExtra = {
+          ngayNghi,
+          ngayHenTraLuong,
+          lyDoNghi: lyDo,
+          nhomLyDo: lyDo,
+          thangBaoCao,
+          tinhTrangHopDong: 'Hết hiệu lực',
+          isPreSoftwareResigned: true,
+        };
+
+        await client.query(
+          `INSERT INTO employees (
+             id, msnv, full_name, department, join_date, owner_id,
+             don_vi, tinh_trang, phong_ban, ho, ten, cong_viec,
+             den_ngay, trang_thai_hop_dong, extra_data, updated_at
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6,
+             $7, $8, $9, $10, $11, $12,
+             $13, 'Hết hiệu lực', $14::jsonb, CURRENT_TIMESTAMP
+           )`,
+          [
+            newEmpId, rawMsnv, itemFullName, itemDepartment, '', WORKSPACE_ID,
+            itemDonVi, targetEmpStatus, itemDepartment, itemHo, itemTen, itemViTri,
+            ngayNghi, JSON.stringify(newExtra)
+          ]
+        );
+
+        emp = {
+          id: newEmpId,
+          msnv: rawMsnv,
+          full_name: itemFullName,
+          cccd: '',
+          don_vi: itemDonVi,
+          cong_viec: itemViTri,
+          department: itemDepartment,
+          so_hd: '',
+          loai_hd: 'HĐXĐTH',
+          den_ngay: ngayNghi,
+        };
+
+        createdEmployees.push({
+          id: emp.id,
+          msnv: emp.msnv,
+          fullName: emp.full_name,
+        });
+      } else {
+        emp = findRes.rows[0];
+        const effectiveNgayNghi = ngayNghi || (emp.den_ngay || '').trim();
+        const existingExtra = typeof emp.extra_data === 'object' && emp.extra_data !== null ? emp.extra_data : {};
+        const newExtra = {
+          ...existingExtra,
+          ngayNghi: effectiveNgayNghi,
+          ngayHenTraLuong,
+          lyDoNghi: lyDo,
+          nhomLyDo: lyDo,
+          thangBaoCao,
+          tinhTrangHopDong: 'Hết hiệu lực',
+          ...(isPreSoftware ? { isPreSoftwareResigned: true } : {}),
+        };
+
+        // 1. Cập nhật trạng thái nhân viên & hợp đồng
+        await client.query(
+          `UPDATE employees
+           SET tinh_trang = $1,
+               trang_thai_hop_dong = 'Hết hiệu lực',
+               den_ngay = $2,
+               extra_data = $3::jsonb,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE id = $4`,
+          [targetEmpStatus, effectiveNgayNghi, JSON.stringify(newExtra), emp.id]
+        );
+
+        updatedEmployees.push({
+          id: emp.id,
+          msnv: emp.msnv,
+          fullName: emp.full_name,
+        });
+      }
+
+      const finalNgayNghi = ngayNghi || (emp.den_ngay || '').trim();
       const donVi = (emp.don_vi || item.donVi || 'CÔNG TY CỔ PHẦN ĐẦU TƯ MẶT TRỜI VIỆT - CN ĐỒNG NAI').trim();
       const viTri = (emp.cong_viec || emp.department || item.viTri || 'Công nhân may').trim();
       const soHd = (emp.so_hd || '').trim();
       const loaiHd = (emp.loai_hd || 'HĐXĐTH').trim();
 
-      const existingExtra = typeof emp.extra_data === 'object' && emp.extra_data !== null ? emp.extra_data : {};
-      const newExtra = {
-        ...existingExtra,
-        ngayNghi,
-        ngayHenTraLuong,
-        lyDoNghi: lyDo,
-        nhomLyDo: lyDo,
-        thangBaoCao,
-        tinhTrangHopDong: 'Hết hiệu lực',
-      };
-
-      // 1. Chấm dứt hợp đồng nhân viên
-      await client.query(
-        `UPDATE employees
-         SET tinh_trang = 'Nghỉ việc',
-             trang_thai_hop_dong = 'Hết hiệu lực',
-             den_ngay = $1,
-             extra_data = $2::jsonb,
-             updated_at = CURRENT_TIMESTAMP
-         WHERE id = $3`,
-        [ngayNghi, JSON.stringify(newExtra), emp.id]
-      );
-
-      updatedEmployees.push({
-        id: emp.id,
-        msnv: emp.msnv,
-        fullName: emp.full_name,
-      });
-
-      // 2. Đưa qua đơn xin nghỉ việc với trạng thái 'Đang thực hiện'
+      // 2. Tạo/cập nhật đơn xin nghỉ việc
       const appId = `res_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const soQuyetDinh = '';
 
@@ -2426,10 +2755,11 @@ router.post('/employees/batch-terminate-and-resign', async (req, res) => {
                ly_do = $3,
                nhom_ly_do = $3,
                thang_bao_cao = $4,
-               trang_thai = 'Đang thực hiện',
+               quy_trinh_thoi_viec = $5,
+               trang_thai = $6,
                updated_at = CURRENT_TIMESTAMP
-           WHERE id = $5`,
-          [ngayNghi, ngayHenTraLuong, lyDo, thangBaoCao, curAppId]
+           WHERE id = $7`,
+          [finalNgayNghi, ngayHenTraLuong, lyDo, thangBaoCao, targetWorkflow, targetAppStatus, curAppId]
         );
         createdApplications.push({ id: curAppId, msnv: emp.msnv, fullName: emp.full_name, status: 'updated' });
       } else {
@@ -2437,22 +2767,22 @@ router.post('/employees/batch-terminate-and-resign', async (req, res) => {
           `INSERT INTO resignation_applications (
              id, employee_id, msnv, full_name, don_vi, vi_tri, so_hd, loai_hd,
              nhom_ly_do, ly_do, ngay_nghi, ngay_hen_tra_luong, thang_bao_cao,
-             so_quyet_dinh, trang_thai, owner_id, updated_at
+             so_quyet_dinh, quy_trinh_thoi_viec, trang_thai, owner_id, updated_at
            ) VALUES (
              $1, $2, $3, $4, $5, $6, $7, $8,
              $9, $10, $11, $12, $13,
-             $14, 'Đang thực hiện', $15, CURRENT_TIMESTAMP
+             $14, $15, $16, $17, CURRENT_TIMESTAMP
            )`,
           [
             appId, emp.id, emp.msnv, emp.full_name, donVi, viTri, soHd, loaiHd,
-            lyDo, lyDo, ngayNghi, ngayHenTraLuong, thangBaoCao,
-            soQuyetDinh, WORKSPACE_ID
+            lyDo, lyDo, finalNgayNghi, ngayHenTraLuong, thangBaoCao,
+            soQuyetDinh, targetWorkflow, targetAppStatus, WORKSPACE_ID
           ]
         );
         createdApplications.push({ id: appId, msnv: emp.msnv, fullName: emp.full_name, status: 'created' });
       }
 
-      // Đồng bộ lịch sử làm việc sang terminated
+      // Đồng bộ lịch sử làm việc sang terminated nếu có CCCD
       if (emp.cccd && emp.cccd.trim()) {
         const empCccd = emp.cccd.trim();
         let resType = 'khac';
@@ -2464,10 +2794,10 @@ router.post('/employees/batch-terminate-and-resign', async (req, res) => {
         else if (r.includes('đơn') || r.includes('xin nghỉ')) resType = 'tu_xin_nghi';
 
         let parsedEndDate = null;
-        if (ngayNghi) {
-          const parts = ngayNghi.split('/');
+        if (finalNgayNghi) {
+          const parts = finalNgayNghi.split('/');
           if (parts.length === 3) parsedEndDate = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-          else if (ngayNghi.includes('-')) parsedEndDate = ngayNghi;
+          else if (finalNgayNghi.includes('-')) parsedEndDate = finalNgayNghi;
         }
 
         const latestWh = await client.query(
@@ -2494,9 +2824,13 @@ router.post('/employees/batch-terminate-and-resign', async (req, res) => {
 
     res.json({
       success: true,
-      updatedCount: updatedEmployees.length,
+      mode,
+      updatedCount: updatedEmployees.length + createdEmployees.length,
+      createdEmployeesCount: createdEmployees.length,
+      updatedEmployeesCount: updatedEmployees.length,
       skippedCount: notFoundMsnvs.length,
       updatedEmployees,
+      createdEmployees,
       notFoundMsnvs,
       createdApplications,
     });
@@ -2844,7 +3178,7 @@ router.post('/employees/batch-upsert', async (req, res) => {
           if (upsertedRow?.id) {
             const actualEmpId = upsertedRow.id;
             const contractType = (f.loaiHd || '').trim() || 'HĐTV';
-            const newSoHd = (f.soHd || '').trim();
+            const newSoHd = (f.soHd || '').trim() || getContractNumberFromMsnv(f.msnv);
             const todaySignStr = new Date().toLocaleDateString('vi-VN');
 
             // Nếu nhân viên trước đó đang ở HĐTV / HĐĐT chưa xác nhận ký mà nay import cập nhật hợp đồng khác:

@@ -146,7 +146,9 @@ export default function App() {
           nextTab === 'probation_contracts' ||
           nextTab === 'training_contracts' ||
           nextTab === 'fixed_term_contracts' ||
-          nextTab === 'created_contracts'
+          nextTab === 'indefinite_contracts' ||
+          nextTab === 'created_contracts' ||
+          nextTab === 'expiring_contracts'
         ) {
           setIsContractGroupOpen(true);
         } else if (
@@ -211,7 +213,9 @@ export default function App() {
       initialTab === 'probation_contracts' ||
       initialTab === 'training_contracts' ||
       initialTab === 'fixed_term_contracts' ||
-      initialTab === 'created_contracts'
+      initialTab === 'indefinite_contracts' ||
+      initialTab === 'created_contracts' ||
+      initialTab === 'expiring_contracts'
     ) {
       setIsContractGroupOpen(true);
     } else if (['face_crop', 'designer', 'print', 'history'].includes(initialTab)) {
@@ -236,7 +240,9 @@ export default function App() {
         currentTab === 'probation_contracts' ||
         currentTab === 'training_contracts' ||
         currentTab === 'fixed_term_contracts' ||
-        currentTab === 'created_contracts'
+        currentTab === 'indefinite_contracts' ||
+        currentTab === 'created_contracts' ||
+        currentTab === 'expiring_contracts'
       ) {
         setIsContractGroupOpen(true);
       } else if (['face_crop', 'designer', 'print', 'history'].includes(currentTab)) {
@@ -953,7 +959,7 @@ export default function App() {
     defaultCols: 2,
     defaultRows: 4,
     defaultGapMm: 4,
-    defaultMarginMm: 10,
+    defaultMarginMm: 4,
     cardWidthMm: 85.6,
     cardHeightMm: 54,
     customScript: '',
@@ -1052,7 +1058,13 @@ export default function App() {
     activeTab === 'probation_contracts' ||
     activeTab === 'training_contracts' ||
     activeTab === 'fixed_term_contracts' ||
-    activeTab === 'created_contracts';
+    activeTab === 'indefinite_contracts' ||
+    activeTab === 'created_contracts' ||
+    activeTab === 'expiring_contracts';
+
+  const activeEmployeesCount = useMemo(() => {
+    return employees.filter((e) => !isContractTerminated(e)).length;
+  }, [employees]);
 
   const hdtvEmployeesCount = useMemo(() => {
     return employees.filter((e) => {
@@ -1077,8 +1089,28 @@ export default function App() {
       return (
         loai === 'HĐXĐTH' ||
         loai === 'HDXDTH' ||
-        loai.includes('XÁC ĐỊNH THỜI HẠN') ||
-        loai.includes('XAC DINH THOI HAN')
+        loai === 'HĐLĐXĐTH' ||
+        loai === 'HDLDXDTH' ||
+        ((loai.includes('XÁC ĐỊNH THỜI HẠN') || loai.includes('XAC DINH THOI HAN')) &&
+          !loai.includes('KHÔNG') &&
+          !loai.includes('KHONG'))
+      );
+    }).length;
+  }, [employees]);
+
+  const hdkxdEmployeesCount = useMemo(() => {
+    return employees.filter((e) => {
+      if (isContractTerminated(e)) return false;
+      const loai = (e.loaiHd || '').trim().toUpperCase();
+      return (
+        loai === 'HĐKXĐ' ||
+        loai === 'HDKXD' ||
+        loai === 'HĐKXĐTH' ||
+        loai === 'HDKXDTH' ||
+        loai === 'HĐLĐKXĐTH' ||
+        loai === 'HDLDKXDTH' ||
+        loai.includes('KHÔNG XÁC ĐỊNH') ||
+        loai.includes('KHONG XAC DINH')
       );
     }).length;
   }, [employees]);
@@ -1156,9 +1188,21 @@ export default function App() {
       badge: hdxdthEmployeesCount > 0 ? `${hdxdthEmployeesCount}` : undefined,
     },
     {
+      id: 'indefinite_contracts' as const,
+      label: 'HĐKXĐ',
+      icon: FileText,
+      badge: hdkxdEmployeesCount > 0 ? `${hdkxdEmployeesCount}` : undefined,
+    },
+    {
       id: 'created_contracts' as const,
       label: 'Hợp đồng đã tạo',
       icon: FileCheck,
+    },
+    {
+      id: 'expiring_contracts' as const,
+      label: 'Hết hạn hợp đồng',
+      icon: ScrollText,
+      badge: expiringContractsCount > 0 ? `${expiringContractsCount} HĐ` : undefined,
     },
   ];
 
@@ -1430,7 +1474,7 @@ export default function App() {
                   <span className="truncate flex-1 text-left font-medium">
                     Quản lý nhân viên
                   </span>
-                  {employees.length > 0 && (
+                  {activeEmployeesCount > 0 && (
                     <span
                       className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
                         activeTab === 'employees'
@@ -1438,7 +1482,7 @@ export default function App() {
                           : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {employees.length}
+                      {activeEmployeesCount}
                     </span>
                   )}
                 </>
@@ -1829,49 +1873,6 @@ export default function App() {
                 })}
               </div>
             ))}
-
-            {/* 3.1. Hết hạn hợp đồng */}
-            {canAccessMenu('expiring_contracts') && (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('expiring_contracts');
-                setIsMobileMenuOpen(false);
-              }}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 text-xs font-semibold rounded-xl cursor-pointer transition-all ${
-                isSidebarCollapsed ? 'justify-center px-0' : ''
-              } ${
-                activeTab === 'expiring_contracts'
-                  ? 'bg-blue-700 text-white shadow-xs font-bold'
-                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-              }`}
-              title="Danh sách hợp đồng sắp hết hạn"
-            >
-              <ScrollText
-                className={`w-4 h-4 shrink-0 ${
-                  activeTab === 'expiring_contracts' ? 'text-white' : 'text-slate-500'
-                }`}
-              />
-              {!isSidebarCollapsed && (
-                <>
-                  <span className="truncate flex-1 text-left font-medium">
-                    Hết hạn hợp đồng
-                  </span>
-                  {expiringContractsCount > 0 && (
-                    <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold shrink-0 ${
-                        activeTab === 'expiring_contracts'
-                          ? 'bg-white/20 text-white'
-                          : 'bg-amber-100 text-amber-800'
-                      }`}
-                    >
-                      {expiringContractsCount} HĐ
-                    </span>
-                  )}
-                </>
-              )}
-            </button>
-            )}
 
             {/* 3.3. Mục lớn: Danh sách nhân viên nghỉ việc */}
             {canAccessMenu('resignation') && (
@@ -2503,6 +2504,20 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'indefinite_contracts' && (
+          <ContractManagementView
+            contractType="indefinite"
+            employees={employees}
+            divisions={divisions}
+            departments={departments}
+            subDepartments={subDepartments}
+            onUpdateEmployee={handleUpdateEmployee}
+            onBatchUpdateEmployees={handleBatchUpdateEmployees}
+            onRefreshData={loadWorkspaceData}
+            onNavigateToEmployees={() => setActiveTab('employees')}
+          />
+        )}
+
         {activeTab === 'created_contracts' && (
           <CreatedContractsView
             employees={employees}
@@ -2552,6 +2567,7 @@ export default function App() {
             onNavigate={setActiveTab}
             onUpdateEmployee={handleUpdateEmployee}
             onBatchUpdateEmployees={handleBatchUpdateEmployees}
+            onRefreshData={loadWorkspaceData}
           />
         )}
 
@@ -2633,6 +2649,10 @@ export default function App() {
           <SettingsView
             settings={activeSettings}
             onSaveSettings={handleSaveSettings}
+            onSystemResetSuccess={() => {
+              setSelectedEmployeeIds(new Set());
+              void loadWorkspaceData();
+            }}
           />
         )}
 

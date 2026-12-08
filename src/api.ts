@@ -235,7 +235,7 @@ export const api = {
 
   async restoreEmployeeStatus(e){let t=await(await fetch(`${API_BASE}/employees/restore-status`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi khôi phục trạng thái nhân viên`);return t},
 
-  async batchTerminateAndResign(e){let t=await(await fetch(`${API_BASE}/employees/batch-terminate-and-resign`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({items:e})})).json();if(!t.success)throw Error(t.error||`Lỗi xử lý import danh sách giảm`);return t;},
+  async batchTerminateAndResign(e: Array<Record<string, unknown>>, mode: 'current' | 'pre_software' = 'current'){let t=await(await fetch(`${API_BASE}/employees/batch-terminate-and-resign`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({items:e,mode})})).json();if(!t.success)throw Error(t.error||`Lỗi xử lý import danh sách giảm`);return t;},
 
   // ===========================================================================
   // QUẢN LÝ BIẾN ĐỘNG NHÂN SỰ (THUYÊN CHUYỂN, BỔ NHIỆM, MIỄN NHIỆM, ĐIỀU ĐỘNG)
@@ -858,6 +858,88 @@ export const api = {
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi triển khai kế hoạch hội nhập');
+    }
+    return json;
+  },
+
+  async exportEmployeePhotosZip(): Promise<{ blob: Blob; filename: string; count: number }> {
+    const res = await fetch(`${API_BASE}/employees/export-photos`);
+    if (!res.ok) {
+      let message = `Lỗi xuất hình ảnh nhân viên (HTTP ${res.status})`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.error) message = errJson.error;
+      } catch {
+        // ignore non-JSON error
+      }
+      throw new Error(message);
+    }
+    const disposition = res.headers.get('Content-Disposition') || '';
+    const filenameMatch = disposition.match(/filename="?([^"]+)"?/i);
+    const filename = filenameMatch?.[1] || `Hinh_Nhan_Vien_${new Date().toISOString().slice(0, 10)}.zip`;
+    const countHeader = Number(res.headers.get('X-Exported-Count') || '0');
+    const blob = await res.blob();
+    return {
+      blob,
+      filename,
+      count: Number.isFinite(countHeader) ? countHeader : 0,
+    };
+  },
+
+  // ===========================================================================
+  // QUẢN LÝ DỮ LIỆU HỆ THỐNG & RESET DỰ ÁN (CHỈ ADMIN CHÍNH)
+  // ===========================================================================
+  async getSystemResetPreview() {
+    const res = await fetch(`${API_BASE}/system-reset/preview`);
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || `Không thể phân tích dữ liệu hệ thống (HTTP ${res.status})`);
+    }
+    return json;
+  },
+
+  async verifyAndCreateSystemBackup(password: string, confirmationPhrase: string) {
+    const res = await fetch(`${API_BASE}/system-reset/verify-and-backup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password, confirmationPhrase }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || `Xác thực hoặc sao lưu SQL thất bại (HTTP ${res.status})`);
+    }
+    return json;
+  },
+
+  async downloadSystemBackupFile(fileName: string, resetToken: string): Promise<Blob> {
+    const res = await fetch(
+      `${API_BASE}/system-reset/download-backup/${encodeURIComponent(fileName)}?resetToken=${encodeURIComponent(resetToken)}`,
+      {
+        headers: {
+          'x-reset-token': resetToken,
+        },
+      }
+    );
+    if (!res.ok) {
+      let msg = `Không thể tải file backup (HTTP ${res.status})`;
+      try {
+        const err = await res.json();
+        if (err?.error) msg = err.error;
+      } catch {}
+      throw new Error(msg);
+    }
+    return res.blob();
+  },
+
+  async executeSystemReset(resetToken: string, confirmedBackupDownloaded: boolean) {
+    const res = await fetch(`${API_BASE}/system-reset/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resetToken, confirmedBackupDownloaded }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.success) {
+      throw new Error(json.error || `Thực hiện Reset dữ liệu thất bại (HTTP ${res.status})`);
     }
     return json;
   },

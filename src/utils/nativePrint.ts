@@ -94,6 +94,8 @@ export function triggerBrowserCtrlP(pageSizeCss = '210mm 297mm'): void {
         box-shadow: none !important;
       }
       .print-sheet {
+        height: auto !important;
+        overflow: hidden !important;
         background: #ffffff !important;
         background-color: #ffffff !important;
         box-shadow: none !important;

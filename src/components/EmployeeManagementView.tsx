@@ -43,11 +43,14 @@ import {
   History,
   FileSignature,
   ArrowUpDown,
+  ImageDown,
   ArrowUp,
   ArrowDown,
   Shirt,
 } from 'lucide-react';
 import { CardTemplate, Department, Division, Employee, ParentDepartment, SubDepartment } from '../types';
+import { api } from '../api';
+import { NotificationModal } from './NotificationModal';
 import { IdCardPreview } from './IdCardPreview';
 import { DocumentGeneratorModal } from './DocumentGeneratorModal';
 import { TerminateContractModal } from './TerminateContractModal';
@@ -275,6 +278,18 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [uploadingPhotoEmpId, setUploadingPhotoEmpId] = useState<string | null>(null);
+  const [isExportingPhotos, setIsExportingPhotos] = useState(false);
+  const [notification, setNotification] = useState<{
+    isOpen: boolean;
+    type: 'success' | 'error' | 'warning' | 'info';
+    title: string;
+    message: string;
+  }>({
+    isOpen: false,
+    type: 'info',
+    title: '',
+    message: '',
+  });
   const [bulkUploadProgress, setBulkUploadProgress] = useState<{
     current: number;
     total: number;
@@ -832,6 +847,37 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
     }
   };
 
+  // Export all employee photos as a .zip file (filename = MSNV)
+  const handleExportAllPhotos = async () => {
+    if (isExportingPhotos) return;
+    setIsExportingPhotos(true);
+    try {
+      const { blob, filename, count } = await api.exportEmployeePhotosZip();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setPhotoStatusBanner(
+        count > 0
+          ? `Đã xuất ${count} hình ảnh nhân viên ra file ${filename} (tên file theo MSNV).`
+          : `Đã xuất file ${filename}.`
+      );
+    } catch (err) {
+      setNotification({
+        isOpen: true,
+        type: 'error',
+        title: 'Lỗi xuất hình ảnh nhân viên',
+        message: err instanceof Error ? err.message : 'Lỗi xuất hình ảnh nhân viên ra file .zip',
+      });
+    } finally {
+      setIsExportingPhotos(false);
+    }
+  };
+
   // Direct no-preview photo upload matching filename with MSNV (works for 1 or many files)
   const handleBulkPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -1079,6 +1125,23 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
             searchQuery.trim()
               ? `Xuất Excel (${filteredEmployees.length} đang lọc)`
               : 'Xuất Ra Excel (.xlsx)'}
+          </button>
+          )}
+
+          {canExportEmp && (
+          <button
+            type="button"
+            disabled={employees.length === 0 || isExportingPhotos}
+            onClick={handleExportAllPhotos}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 rounded-lg disabled:opacity-50 cursor-pointer transition-colors"
+            title="Xuất tất cả hình ảnh nhân viên ra file .zip (tên file là MSNV)"
+          >
+            {isExportingPhotos ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <ImageDown className="w-3.5 h-3.5" />
+            )}
+            {isExportingPhotos ? 'Đang xuất hình...' : 'Xuất Hình (.zip)'}
           </button>
           )}
 
@@ -3766,6 +3829,14 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
         onClose={() => setIsEmpImportHistoryOpen(false)}
         moduleCode="employees"
         moduleTitle="Quản lý nhân viên"
+      />
+      <NotificationModal
+        isOpen={notification.isOpen}
+        onClose={() => setNotification((prev) => ({ ...prev, isOpen: false }))}
+        type={notification.type}
+        title={notification.title}
+        message={notification.message}
+        confirmText="Đóng"
       />
     </div>
   );

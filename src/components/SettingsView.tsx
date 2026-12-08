@@ -9,16 +9,21 @@ import {
   Code2,
 } from 'lucide-react';
 import { AppSettings } from '../types';
+import { useAuth } from '../auth/AuthContext';
+import { SystemResetSection } from './SystemResetSection';
 
 interface SettingsViewProps {
   settings: AppSettings;
   onSaveSettings: (updated: AppSettings) => Promise<void>;
+  onSystemResetSuccess?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   settings,
   onSaveSettings,
+  onSystemResetSuccess,
 }) => {
+  const { isSuperAdmin } = useAuth();
   const [draft, setDraft] = useState<AppSettings>(settings);
   const [isSaving, setIsSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -51,7 +56,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
       {/* Left: Settings Form (7 cols) */}
       <form
         onSubmit={handleSubmit}
@@ -374,6 +380,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
       </div>
+      </div>
+
+      {isSuperAdmin && (
+        <SystemResetSection onSystemResetSuccess={onSystemResetSuccess} />
+      )}
     </div>
   );
 };

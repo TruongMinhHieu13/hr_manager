@@ -586,6 +586,12 @@ router.post('/training-plans/:id/deploy', requirePermission('training_plan.manag
         onboardingDocuments: docsRes.rows,
       };
 
+      const defaultSoHd = (() => {
+        const clean = String(msnv || '').trim();
+        if (!clean) return '';
+        return clean.length >= 4 ? clean.slice(-4) : clean.padStart(4, '0');
+      })();
+
       const empInsert = await client.query(
         `INSERT INTO employees (
           id, msnv, full_name, department, join_date, photo_url, print_count, last_printed_at, owner_id,
@@ -594,7 +600,7 @@ router.post('/training-plans/:id/deploy', requirePermission('training_plan.manag
           gioi_tinh, dan_toc, ton_giao, dia_chi_thuong_tru,
           cccd, ngay_cap_cccd, noi_cap_cccd, so_cmnd_cu,
           trinh_do_van_hoa, trinh_do_chuyen_mon, so_dien_thoai, tinh_trang_hon_nhan,
-          loai_hd, trang_thai_hop_dong, division_id, department_id, sub_department_id, extra_data
+          loai_hd, so_hd, trang_thai_hop_dong, division_id, department_id, sub_department_id, extra_data
         ) VALUES (
           $1, $2, $3, $4, $5, $6, 1, $5, $7,
           $8, 'LV', $9, $10, $11, $12, $12,
@@ -602,7 +608,7 @@ router.post('/training-plans/:id/deploy', requirePermission('training_plan.manag
           $20, $21, $22, $23,
           $24, $25, $26, $27,
           $28, $29, $30, $31,
-          $32, 'Hiệu lực', $33, $34, $35, $36
+          $32, $33, 'Hiệu lực', $34, $35, $36, $37
         )
         RETURNING id, msnv, full_name AS "fullName", department, join_date AS "joinDate"`,
         [
@@ -638,6 +644,7 @@ router.post('/training-plans/:id/deploy', requirePermission('training_plan.manag
           cand.so_dien_thoai || '',
           cand.tinh_trang_hon_nhan || '',
           loaiHd,
+          defaultSoHd,
           divisionId,
           departmentId,
           subDepartmentId,
@@ -654,12 +661,13 @@ router.post('/training-plans/:id/deploy', requirePermission('training_plan.manag
         `INSERT INTO contracts (
           id, employee_id, msnv, full_name, contract_number, contract_type, contract_type_name,
           duration, start_date, end_date, status, note, department, position, owner_id
-        ) VALUES ($1, $2, $3, $4, '', $5, $6, '', $7, '', 'Hiệu lực', $8, $9, $10, $11)`,
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, '', $8, '', 'Hiệu lực', $9, $10, $11, $12)`,
         [
           contractId,
           newEmp.id,
           msnv,
           cleanFull,
+          defaultSoHd,
           loaiHd,
           contractTypeName,
           joinDate,

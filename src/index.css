@@ -84,6 +84,8 @@
   }
 
   .print-sheet {
+    height: auto !important;
+    overflow: hidden !important;
     background: #ffffff !important;
     background-color: #ffffff !important;
     box-shadow: none !important;

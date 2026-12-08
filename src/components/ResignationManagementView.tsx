@@ -37,19 +37,21 @@ import { Employee, ResignationApplication, ActiveTab } from '../types';
 import { api } from '../api';
 import { isContractTerminated, parseFullDate } from '../utils/employeeUtils';
 import { ResignationFormModal } from './ResignationFormModal';
-import { ResignationExcelImportModal } from './ResignationExcelImportModal';
+import { ResignationExcelImportModal, ResignationImportMode } from './ResignationExcelImportModal';
 import { useAuth } from '../auth/AuthContext';
 import { ModuleImportHistoryModal } from './rbac/ModuleImportHistoryModal';
 import { ResignationWorkHistorySection } from './ResignationWorkHistorySection';
 import { NotificationModal, NotificationStat } from './NotificationModal';
 import { DocumentGeneratorModal } from './DocumentGeneratorModal';
 import { ErrorBoundary } from './ErrorBoundary';
+import { TablePagination } from './TablePagination';
 
 interface ResignationManagementViewProps {
   employees: Employee[];
   onNavigate?: (tab: ActiveTab) => void;
   onUpdateEmployee?: (id: string, updates: Partial<Employee>) => Promise<unknown>;
   onBatchUpdateEmployees?: (updatedList: Employee[]) => void;
+  onRefreshData?: () => Promise<void>;
 }
 
 export const ResignationManagementView: React.FC<ResignationManagementViewProps> = ({
@@ -57,6 +59,7 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
   onNavigate,
   onUpdateEmployee,
   onBatchUpdateEmployees,
+  onRefreshData,
 }) => {
   // Main Tab: 'expired_contracts' (Hợp đồng hết hiệu lực) | 'applications' (Đơn xin nghỉ việc) | 'procedures' (Thủ tục nghỉ việc)
   const [activeSubTab, setActiveSubTab] = useState<'expired_contracts' | 'applications' | 'procedures'>('expired_contracts');
@@ -114,10 +117,12 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
   const [isResignImportHistoryOpen, setIsResignImportHistoryOpen] = useState(false);
 
   const [isExcelImportModalOpen, setIsExcelImportModalOpen] = useState(false);
+  const [excelImportMode, setExcelImportMode] = useState<ResignationImportMode>('current');
   const [editingApplication, setEditingApplication] = useState<Partial<ResignationApplication> | null>(null);
 
   // Delete Confirm State
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [completingId, setCompletingId] = useState<string | null>(null);
 
   // Notification dialog
   const [notification, setNotification] = useState<{
@@ -137,21 +142,21 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
   const [expiredSearch, setExpiredSearch] = useState('');
   const [expiredDeptFilter, setExpiredDeptFilter] = useState('ALL');
   const [expiredPage, setExpiredPage] = useState(1);
-  const EXPIRED_PER_PAGE = 15;
+  const [expiredPageSize, setExpiredPageSize] = useState<number>(10);
 
   // Tab 2 (Danh sách đơn nghỉ việc) Search & Filter
   const [appSearch, setAppSearch] = useState('');
   const [appStatusFilter, setAppStatusFilter] = useState('ALL');
   const [appReasonFilter, setAppReasonFilter] = useState('ALL');
   const [appPage, setAppPage] = useState(1);
-  const APPS_PER_PAGE = 12;
+  const [appPageSize, setAppPageSize] = useState<number>(10);
 
   // Tab 3 (Thủ tục thôi việc & Bàn giao) Search & Filter
   const [procedureViewMode, setProcedureViewMode] = useState<'tasks' | 'work_history'>('tasks');
   const [procedureSearch, setProcedureSearch] = useState('');
   const [procedureFilter, setProcedureFilter] = useState<'ALL' | 'COMPLETED' | 'UPCOMING'>('ALL');
   const [procedurePage, setProcedurePage] = useState(1);
-  const PROCEDURES_PER_PAGE = 12;
+  const [procedurePageSize, setProcedurePageSize] = useState<number>(10);
 
   // Mở cửa sổ Tạo văn bản với danh sách nhân sự mục tiêu
   const handleOpenDocGenerator = (targetList: Employee[]) => {
@@ -309,11 +314,12 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
   }, [expiredEmployees, expiredSearch, expiredDeptFilter]);
 
   // Phân trang HĐ hết hiệu lực
-  const totalExpiredPages = Math.ceil(filteredExpiredEmployees.length / EXPIRED_PER_PAGE) || 1;
+  const totalExpiredPages = Math.max(1, Math.ceil(filteredExpiredEmployees.length / expiredPageSize));
+  const safeExpiredPage = Math.min(Math.max(1, expiredPage), totalExpiredPages);
   const paginatedExpiredEmployees = useMemo(() => {
-    const start = (expiredPage - 1) * EXPIRED_PER_PAGE;
-    return filteredExpiredEmployees.slice(start, start + EXPIRED_PER_PAGE);
-  }, [filteredExpiredEmployees, expiredPage]);
+    const start = (safeExpiredPage - 1) * expiredPageSize;
+    return filteredExpiredEmployees.slice(start, start + expiredPageSize);
+  }, [filteredExpiredEmployees, safeExpiredPage, expiredPageSize]);
 
   // ==========================================
   // TAB 2: DANH SÁCH ĐƠN XIN NGHỈ VIỆC
@@ -348,11 +354,12 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
     });
   }, [applications, appSearch, appStatusFilter, appReasonFilter]);
 
-  const totalAppPages = Math.ceil(filteredApplications.length / APPS_PER_PAGE) || 1;
+  const totalAppPages = Math.max(1, Math.ceil(filteredApplications.length / appPageSize));
+  const safeAppPage = Math.min(Math.max(1, appPage), totalAppPages);
   const paginatedApplications = useMemo(() => {
-    const start = (appPage - 1) * APPS_PER_PAGE;
-    return filteredApplications.slice(start, start + APPS_PER_PAGE);
-  }, [filteredApplications, appPage]);
+    const start = (safeAppPage - 1) * appPageSize;
+    return filteredApplications.slice(start, start + appPageSize);
+  }, [filteredApplications, safeAppPage, appPageSize]);
 
   // ==========================================
   // TAB 3: THỦ TỤC NGHỈ VIỆC & BÀN GIAO
@@ -422,11 +429,12 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
     });
   }, [rawProcedureApplications, procedureSearch, procedureFilter]);
 
-  const totalProcedurePages = Math.ceil(filteredProcedureApplications.length / PROCEDURES_PER_PAGE) || 1;
+  const totalProcedurePages = Math.max(1, Math.ceil(filteredProcedureApplications.length / procedurePageSize));
+  const safeProcedurePage = Math.min(Math.max(1, procedurePage), totalProcedurePages);
   const paginatedProcedureApplications = useMemo(() => {
-    const start = (procedurePage - 1) * PROCEDURES_PER_PAGE;
-    return filteredProcedureApplications.slice(start, start + PROCEDURES_PER_PAGE);
-  }, [filteredProcedureApplications, procedurePage]);
+    const start = (safeProcedurePage - 1) * procedurePageSize;
+    return filteredProcedureApplications.slice(start, start + procedurePageSize);
+  }, [filteredProcedureApplications, safeProcedurePage, procedurePageSize]);
 
   // Stats calculation
   const stats = useMemo(() => {
@@ -526,6 +534,22 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
         message: msg,
       });
       throw err;
+    }
+  };
+
+  // Quick Complete Application (set status to 'Đã hoàn thành')
+  const handleCompleteApplication = async (app: ResignationApplication) => {
+    if (completingId || app.trangThai === 'Đã hoàn thành') return;
+    setCompletingId(app.id);
+    try {
+      await handleSaveApplication({
+        ...app,
+        trangThai: 'Đã hoàn thành',
+      });
+    } catch {
+      // handleSaveApplication đã hiển thị thông báo lỗi
+    } finally {
+      setCompletingId(null);
     }
   };
 
@@ -786,15 +810,32 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
               <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-blue-600' : ''}`} />
             </button>
             {canImportResign && (
-            <button
-              type="button"
-              onClick={() => setIsExcelImportModalOpen(true)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 shadow-2xs cursor-pointer transition-all"
-              title="Nhập danh sách nhân viên thôi việc từ file Excel"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              <span>Nhập từ Excel</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setExcelImportMode('current');
+                  setIsExcelImportModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 shadow-2xs cursor-pointer transition-all"
+                title="Nhập danh sách nhân viên thôi việc từ file Excel"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                <span>Nhập từ Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExcelImportMode('pre_software');
+                  setIsExcelImportModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 shadow-2xs cursor-pointer transition-all"
+                title="Import nhân viên đã nghỉ từ trước khi làm phần mềm (Thêm vào DS nhân viên Đã nghỉ việc & Hoàn thành luôn)"
+              >
+                <History className="w-4 h-4 text-indigo-600" />
+                <span>Import đã nghỉ trước PM</span>
+              </button>
+            </>
             )}
             <button
               type="button"
@@ -1082,7 +1123,7 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
                   </tr>
                 ) : (
                   paginatedExpiredEmployees.map((emp, idx) => {
-                    const rowNumber = (expiredPage - 1) * EXPIRED_PER_PAGE + idx + 1;
+                    const rowNumber = (safeExpiredPage - 1) * expiredPageSize + idx + 1;
                     const isSelected = selectedExpiredIds.has(emp.id);
                     return (
                       <tr
@@ -1169,50 +1210,14 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
           </div>
 
           {/* Pagination Tab 1 */}
-          {filteredExpiredEmployees.length > EXPIRED_PER_PAGE && (
-            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-              <span>
-                Hiển thị {paginatedExpiredEmployees.length} / {filteredExpiredEmployees.length} nhân viên
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={expiredPage === 1}
-                  onClick={() => setExpiredPage(1)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronsLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={expiredPage === 1}
-                  onClick={() => setExpiredPage((p) => p - 1)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="px-3 py-1 font-bold">
-                  Trang {expiredPage} / {totalExpiredPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={expiredPage === totalExpiredPages}
-                  onClick={() => setExpiredPage((p) => p + 1)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={expiredPage === totalExpiredPages}
-                  onClick={() => setExpiredPage(totalExpiredPages)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronsRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
+          <TablePagination
+            currentPage={safeExpiredPage}
+            totalItems={filteredExpiredEmployees.length}
+            pageSize={expiredPageSize}
+            onPageChange={setExpiredPage}
+            onPageSizeChange={setExpiredPageSize}
+            itemLabel="nhân viên"
+          />
         </div>
       )}
 
@@ -1282,15 +1287,34 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
                 <span>Tạo văn bản ({filteredApplications.length})</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => setIsExcelImportModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl cursor-pointer shadow-2xs transition-colors ml-auto"
-                title="Nhập danh sách thôi việc từ file Excel"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Nhập từ Excel</span>
-              </button>
+              {canImportResign && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExcelImportMode('current');
+                      setIsExcelImportModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl cursor-pointer shadow-2xs transition-colors ml-auto"
+                    title="Nhập danh sách thôi việc từ file Excel"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Nhập từ Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExcelImportMode('pre_software');
+                      setIsExcelImportModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl cursor-pointer shadow-2xs transition-colors"
+                    title="Import nhân viên đã nghỉ từ trước khi làm phần mềm"
+                  >
+                    <History className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Import đã nghỉ trước PM</span>
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"
@@ -1320,7 +1344,7 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
                   <th className="py-3 px-4">Lý do</th>
                   <th className="py-3 px-4">Tháng báo cáo</th>
                   <th className="py-3 px-4 text-center">Trạng thái</th>
-                  <th className="py-3 px-4 text-center w-24">Thao tác</th>
+                  <th className="py-3 px-4 text-center w-36">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -1351,7 +1375,7 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
                   </tr>
                 ) : (
                   paginatedApplications.map((app, idx) => {
-                    const rowNumber = (appPage - 1) * APPS_PER_PAGE + idx + 1;
+                    const rowNumber = (safeAppPage - 1) * appPageSize + idx + 1;
                     return (
                       <tr key={app.id} className="hover:bg-slate-50/80 transition-colors">
                         <td className="py-3 px-4 text-center text-slate-400 font-mono">
@@ -1416,18 +1440,36 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
                           </span>
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <button
-                            type="button"
-                            onClick={(e) => handleToggleActionMenu(e, app.id, 'app', app)}
-                            className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
-                              actionMenuState?.id === app.id
-                                ? 'bg-blue-100 text-blue-700'
-                                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200'
-                            }`}
-                            title="Bấm để mở các thao tác"
-                          >
-                            <MoreVertical className="w-4 h-4" />
-                          </button>
+                          <div className="inline-flex items-center justify-center gap-1.5">
+                            {app.trangThai !== 'Đã hoàn thành' && (
+                              <button
+                                type="button"
+                                disabled={completingId === app.id}
+                                onClick={() => handleCompleteApplication(app)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                                title="Đổi trạng thái thành Đã hoàn thành"
+                              >
+                                {completingId === app.id ? (
+                                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                )}
+                                <span>Hoàn tất</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => handleToggleActionMenu(e, app.id, 'app', app)}
+                              className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                                actionMenuState?.id === app.id
+                                  ? 'bg-blue-100 text-blue-700'
+                                  : 'text-slate-500 hover:text-slate-800 hover:bg-slate-200'
+                              }`}
+                              title="Bấm để mở các thao tác"
+                            >
+                              <MoreVertical className="w-4 h-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1438,50 +1480,14 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
           </div>
 
           {/* Pagination Tab 2 */}
-          {filteredApplications.length > APPS_PER_PAGE && (
-            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-              <span>
-                Hiển thị {paginatedApplications.length} / {filteredApplications.length} đơn
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={appPage === 1}
-                  onClick={() => setAppPage(1)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronsLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={appPage === 1}
-                  onClick={() => setAppPage((p) => p - 1)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="px-3 py-1 font-bold">
-                  Trang {appPage} / {totalAppPages}
-                </span>
-                <button
-                  type="button"
-                  disabled={appPage === totalAppPages}
-                  onClick={() => setAppPage((p) => p + 1)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={appPage === totalAppPages}
-                  onClick={() => setAppPage(totalAppPages)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronsRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
+          <TablePagination
+            currentPage={safeAppPage}
+            totalItems={filteredApplications.length}
+            pageSize={appPageSize}
+            onPageChange={setAppPage}
+            onPageSizeChange={setAppPageSize}
+            itemLabel="đơn"
+          />
         </div>
       )}
 
@@ -1601,7 +1607,7 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
                   <th className="py-3 px-4">Ngày nghỉ & Thời hạn</th>
                   <th className="py-3 px-4 text-center">Bàn giao công việc</th>
                   <th className="py-3 px-4 text-center">Trạng thái</th>
-                  <th className="py-3 px-4 text-center w-24">Thao tác</th>
+                  <th className="py-3 px-4 text-center w-36">Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -1621,7 +1627,7 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
                   </tr>
                 ) : (
                   paginatedProcedureApplications.map((app, idx) => {
-                    const rowNumber = (procedurePage - 1) * PROCEDURES_PER_PAGE + idx + 1;
+                    const rowNumber = (safeProcedurePage - 1) * procedurePageSize + idx + 1;
                     const completedTasks = app.danhSachCongViec?.filter((t) => t.status === 'Đã hoàn thành').length || 0;
                     const totalTasks = app.danhSachCongViec?.length || 0;
 
@@ -1735,50 +1741,14 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
           </div>
 
           {/* Pagination Tab 3 */}
-          {filteredProcedureApplications.length > PROCEDURES_PER_PAGE && (
-            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-              <span>
-                Hiển thị {paginatedProcedureApplications.length} / {filteredProcedureApplications.length} hồ sơ thủ tục
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={procedurePage === 1}
-                  onClick={() => setProcedurePage(1)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronsLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={procedurePage === 1}
-                  onClick={() => setProcedurePage((p) => p - 1)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <span className="px-3 py-1 font-bold">
-                  Trang {procedurePage} / {totalProcedurePages}
-                </span>
-                <button
-                  type="button"
-                  disabled={procedurePage === totalProcedurePages}
-                  onClick={() => setProcedurePage((p) => p + 1)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={procedurePage === totalProcedurePages}
-                  onClick={() => setProcedurePage(totalProcedurePages)}
-                  className="p-1.5 rounded hover:bg-white disabled:opacity-30 cursor-pointer"
-                >
-                  <ChevronsRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
+          <TablePagination
+            currentPage={safeProcedurePage}
+            totalItems={filteredProcedureApplications.length}
+            pageSize={procedurePageSize}
+            onPageChange={setProcedurePage}
+            onPageSizeChange={setProcedurePageSize}
+            itemLabel="hồ sơ thủ tục"
+          />
           </>
         )}
         </div>
@@ -1805,20 +1775,38 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
         isOpen={isExcelImportModalOpen}
         onClose={() => setIsExcelImportModalOpen(false)}
         employees={employees}
+        initialMode={excelImportMode}
         onUpdateEmployee={onUpdateEmployee}
-        onSuccess={async (updatedCount, skippedCount) => {
+        onSuccess={async (updatedCount, skippedCount, _notFoundMsnvs, createdCount = 0, mode = 'current') => {
           await loadApplications();
-          setNotification({
-            isOpen: true,
-            type: 'success',
-            title: 'Import Excel thành công',
-            message: `Đã chấm dứt hợp đồng và đưa qua Đơn xin nghỉ việc cho ${updatedCount} nhân viên hợp lệ. Đã bỏ qua ${skippedCount} nhân viên không có trong hệ thống.`,
-            stats: [
-              { label: 'Đã chấm dứt HĐ & lập đơn', value: `${updatedCount} nhân sự`, color: 'emerald' },
-              { label: 'Trạng thái đơn', value: 'Đang thực hiện', color: 'blue' },
-              { label: 'Bỏ qua (không tồn tại)', value: `${skippedCount} MSNV`, color: 'amber' },
-            ],
-          });
+          if (mode === 'pre_software' && onRefreshData) {
+            await onRefreshData();
+          }
+          if (mode === 'pre_software') {
+            setNotification({
+              isOpen: true,
+              type: 'success',
+              title: 'Import nhân viên đã nghỉ trước phần mềm thành công',
+              message: `Đã xử lý ${updatedCount} nhân sự (thêm mới ${createdCount} nhân viên vào Danh sách nhân viên với trạng thái Đã nghỉ việc) và chuyển đơn nghỉ việc sang trạng thái Đã hoàn thành.`,
+              stats: [
+                { label: 'Tổng nhân sự đã xử lý', value: `${updatedCount} nhân sự`, color: 'emerald' },
+                { label: 'Thêm mới vào DS nhân viên', value: `${createdCount} nhân sự`, color: 'blue' },
+                { label: 'Trạng thái đơn', value: 'Đã hoàn thành', color: 'emerald' },
+              ],
+            });
+          } else {
+            setNotification({
+              isOpen: true,
+              type: 'success',
+              title: 'Import Excel thành công',
+              message: `Đã chấm dứt hợp đồng và đưa qua Đơn xin nghỉ việc cho ${updatedCount} nhân viên hợp lệ. Đã bỏ qua ${skippedCount} nhân viên không có trong hệ thống.`,
+              stats: [
+                { label: 'Đã chấm dứt HĐ & lập đơn', value: `${updatedCount} nhân sự`, color: 'emerald' },
+                { label: 'Trạng thái đơn', value: 'Đang thực hiện', color: 'blue' },
+                { label: 'Bỏ qua (không tồn tại)', value: `${skippedCount} MSNV`, color: 'amber' },
+              ],
+            });
+          }
         }}
       />
 
@@ -2126,6 +2114,21 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
                     {app.trangThai !== 'Đã hoàn thành' && (
                       <button
                         type="button"
+                        disabled={completingId === app.id}
+                        onClick={() => {
+                          setActionMenuState(null);
+                          handleCompleteApplication(app);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-emerald-700 hover:bg-emerald-50 cursor-pointer disabled:opacity-50 transition-colors group"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="font-medium">Hoàn tất đơn</span>
+                      </button>
+                    )}
+
+                    {app.trangThai !== 'Đã hoàn thành' && (
+                      <button
+                        type="button"
                         onClick={() => {
                           setActionMenuState(null);
                           setDeletingId(app.id);
@@ -2197,6 +2200,21 @@ export const ResignationManagementView: React.FC<ResignationManagementViewProps>
                       <Edit3 className="w-3.5 h-3.5 text-slate-400 group-hover:text-slate-700" />
                       <span className="font-medium">Xem & Chỉnh sửa đơn</span>
                     </button>
+
+                    {app.trangThai !== 'Đã hoàn thành' && (
+                      <button
+                        type="button"
+                        disabled={completingId === app.id}
+                        onClick={() => {
+                          setActionMenuState(null);
+                          handleCompleteApplication(app);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3.5 py-2 text-emerald-700 hover:bg-emerald-50 cursor-pointer disabled:opacity-50 transition-colors group"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span className="font-medium">Hoàn tất đơn</span>
+                      </button>
+                    )}
 
                     {app.trangThai !== 'Đã hoàn thành' && (
                       <button

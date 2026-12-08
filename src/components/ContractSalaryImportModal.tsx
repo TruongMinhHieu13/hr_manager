@@ -31,7 +31,7 @@ export interface ContractSalaryImportModalProps {
   onClose: () => void;
   employees: Employee[];
   contractEmployees?: Employee[];
-  contractType?: 'probation' | 'training' | 'fixed_term';
+  contractType?: 'probation' | 'training' | 'fixed_term' | 'indefinite';
   onUpdateEmployee?: (id: string, updates: Partial<Employee>) => Promise<unknown>;
   onBatchUpdateEmployees?: (updatedList: Employee[]) => void;
   onRefreshData?: () => Promise<void>;
@@ -169,6 +169,8 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
 }) => {
   const isTraining = contractType === 'training';
   const isFixedTerm = contractType === 'fixed_term';
+  const isIndefinite = contractType === 'indefinite';
+  const isOfficialContract = isFixedTerm || isIndefinite;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectedFileRef = useRef<File | null>(null);
 
@@ -257,9 +259,23 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
             return (
               loai === 'HĐXĐTH' ||
               loai === 'HDXDTH' ||
+              loai === 'HĐLĐXĐTH' ||
+              loai === 'HDLDXDTH' ||
               ((loai.includes('XÁC ĐỊNH THỜI HẠN') || loai.includes('XAC DINH THOI HAN')) &&
                 !loai.includes('KHÔNG') &&
                 !loai.includes('KHONG'))
+            );
+          }
+          if (contractType === 'indefinite') {
+            return (
+              loai === 'HĐKXĐ' ||
+              loai === 'HDKXD' ||
+              loai === 'HĐKXĐTH' ||
+              loai === 'HDKXDTH' ||
+              loai === 'HĐLĐKXĐTH' ||
+              loai === 'HDLDKXDTH' ||
+              loai.includes('KHÔNG XÁC ĐỊNH') ||
+              loai.includes('KHONG XAC DINH')
             );
           }
           return loai === 'HĐTV' || loai === 'HDTV' || loai.includes('THỬ VIỆC') || loai.includes('THU VIEC');
@@ -341,7 +357,13 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
       let hasNgachChange = false;
       let hasChucVuChange = false;
 
-      const contractLabel = isTraining ? 'HĐ đào tạo (HĐĐT)' : isFixedTerm ? 'HĐLĐ xác định thời hạn (HĐXĐTH)' : 'HĐ thử việc (HĐTV)';
+      const contractLabel = isTraining
+        ? 'HĐ đào tạo (HĐĐT)'
+        : isFixedTerm
+        ? 'HĐLĐ xác định thời hạn (HĐXĐTH)'
+        : isIndefinite
+        ? 'HĐLĐ không xác định thời hạn (HĐKXĐ)'
+        : 'HĐ thử việc (HĐTV)';
 
       if (matchedContract) {
         // Thuộc danh sách hợp đồng hiện tại
@@ -356,7 +378,7 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
           isSelected = true;
 
           const currentSalary = formatSalaryVnd(
-            isFixedTerm
+            isOfficialContract
               ? matchedContract.luongChinhThuc || matchedContract.luongThuViec || ''
               : matchedContract.luongThuViec || ''
           );
@@ -901,7 +923,7 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
 
   // Tải trực tiếp file Excel / CSV mẫu nhập lương/bậc/ngạch/chức vụ (sẵn sàng tải về từ mã nguồn)
   const handleDownloadSampleFile = async (format: 'xlsx' | 'csv' = 'xlsx') => {
-    if (isFixedTerm) {
+    if (isOfficialContract) {
       if (format === 'csv') {
         downloadFixedTermTemplateCsv();
       } else {
@@ -926,14 +948,14 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
         {/* 1. MODAL HEADER */}
         <div className="px-6 py-4.5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70 shrink-0">
           <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isTraining ? 'bg-emerald-100 text-emerald-800' : isFixedTerm ? 'bg-indigo-100 text-indigo-800' : 'bg-blue-100 text-blue-800'}`}>
+            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isTraining ? 'bg-emerald-100 text-emerald-800' : isOfficialContract ? 'bg-indigo-100 text-indigo-800' : 'bg-blue-100 text-blue-800'}`}>
               <DollarSign className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 Import Excel Cập Nhật Lương, Bậc, Ngạch
-                <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${isTraining ? 'bg-emerald-100 text-emerald-800' : isFixedTerm ? 'bg-indigo-100 text-indigo-800' : 'bg-blue-100 text-blue-800'}`}>
-                  {isTraining ? 'Hợp đồng đào tạo' : isFixedTerm ? 'HĐLĐ xác định thời hạn' : 'Hợp đồng thử việc'}
+                <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${isTraining ? 'bg-emerald-100 text-emerald-800' : isOfficialContract ? 'bg-indigo-100 text-indigo-800' : 'bg-blue-100 text-blue-800'}`}>
+                  {isTraining ? 'Hợp đồng đào tạo' : isFixedTerm ? 'HĐLĐ xác định thời hạn' : isIndefinite ? 'HĐLĐ không xác định thời hạn' : 'Hợp đồng thử việc'}
                 </span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1512,7 +1534,7 @@ export const ContractSalaryImportModal: React.FC<ContractSalaryImportModalProps>
               className={`px-5 py-2 text-xs font-bold rounded-xl text-white shadow-xs transition-colors flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                 isTraining
                   ? 'bg-emerald-600 hover:bg-emerald-700'
-                  : isFixedTerm
+                  : isOfficialContract
                   ? 'bg-indigo-600 hover:bg-indigo-700'
                   : 'bg-blue-600 hover:bg-blue-700'
               }`}

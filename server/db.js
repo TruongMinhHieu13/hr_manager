@@ -1178,6 +1178,29 @@ export async function initTables() {
 
     await initUniformTables(client);
 
+    // Nhật ký Reset toàn bộ dữ liệu dự án (độc lập, không bị xóa khi Reset)
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS system_reset_logs (
+        id VARCHAR(100) PRIMARY KEY,
+        user_id VARCHAR(100) DEFAULT '',
+        username VARCHAR(100) DEFAULT '',
+        full_name VARCHAR(200) DEFAULT '',
+        action VARCHAR(80) NOT NULL,
+        status VARCHAR(30) NOT NULL,
+        backup_sql_file VARCHAR(255) DEFAULT '',
+        backup_sql_size_bytes BIGINT DEFAULT 0,
+        backup_sql_sha256 VARCHAR(128) DEFAULT '',
+        backup_files_zip VARCHAR(255) DEFAULT '',
+        total_rows_affected INT DEFAULT 0,
+        details JSONB DEFAULT '{}'::jsonb,
+        error_message TEXT DEFAULT '',
+        ip_address VARCHAR(100) DEFAULT '',
+        created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX IF NOT EXISTS idx_system_reset_logs_created_at ON system_reset_logs(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_system_reset_logs_user_id ON system_reset_logs(user_id);
+    `);
+
     await client.query('COMMIT');
     console.log('[PostgreSQL] Khởi tạo các bảng cơ sở dữ liệu thành công.');
     await initRbacTablesAndSeed();

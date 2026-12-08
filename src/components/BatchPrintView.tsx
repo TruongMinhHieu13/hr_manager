@@ -32,7 +32,7 @@ import {
   stripViAccents,
 } from './EmployeeManagementView';
 import { FaceCropModal } from './FaceCropStudioView';
-import { isNewlyCreatedEmployee, sortEmployeesNewestFirst } from '../utils/employeeUtils';
+import { isNewlyCreatedEmployee, compareEmployeeMsnv } from '../utils/employeeUtils';
 
 const PRINT_UI_PREFS_STORAGE_KEY = 'vietsun_print_ui_prefs_v1';
 
@@ -166,7 +166,7 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
     typeof settings.defaultGapMm === 'number' ? settings.defaultGapMm : 4
   );
   const [marginMm, setMarginMm] = useState<number>(
-    typeof settings.defaultMarginMm === 'number' ? settings.defaultMarginMm : 10
+    typeof settings.defaultMarginMm === 'number' ? settings.defaultMarginMm : 4
   );
   const [cardWidthMm, setCardWidthMm] = useState<number>(
     settings.cardWidthMm || 85.6
@@ -323,8 +323,8 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
       return matchQuery && matchDept && matchPrint && matchJoinDate;
     });
 
-    // Luôn ưu tiên đưa người mới tạo lên đầu danh sách in thẻ
-    return list.sort(sortEmployeesNewestFirst);
+    // Sắp xếp theo mã số nhân viên (giảm dần)
+    return list.sort((a, b) => compareEmployeeMsnv(a, b, 'desc'));
   }, [employees, searchQuery, deptFilter, printStatusFilter, joinDateFrom, joinDateTo]);
 
   // Reset lazy render limit to 100 whenever filters change so filtered results appear immediately
@@ -347,7 +347,9 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
   };
 
   const selectedEmployeesList = useMemo(() => {
-    return employees.filter((emp) => selectedEmployeeIds.has(emp.id));
+    return employees
+      .filter((emp) => selectedEmployeeIds.has(emp.id))
+      .sort((a, b) => compareEmployeeMsnv(a, b, 'desc'));
   }, [employees, selectedEmployeeIds]);
 
   // Build paginated pages
@@ -1666,7 +1668,7 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
                                 display: 'grid',
                                 gridTemplateColumns: `repeat(${cols}, ${actualCardW}mm)`,
                                 gap: `${gapMm}mm`,
-                                justifyContent: 'center',
+                                justifyContent: 'space-between',
                               }}
                             >
                               {page.employees.map((emp) => (
@@ -1736,7 +1738,7 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
                   display: 'grid',
                   gridTemplateColumns: `repeat(${cols}, ${actualCardW}mm)`,
                   gap: `${gapMm}mm`,
-                  justifyContent: 'center',
+                  justifyContent: 'space-between',
                 }}
               >
                 {page.employees.map((emp) => (

@@ -15,7 +15,8 @@ export const SYSTEM_MENUS = [
   { code: 'probation_contracts', parentCode: 'contracts_group', name: 'Hợp đồng thử việc (HĐTV)', orderIndex: 51 },
   { code: 'training_contracts', parentCode: 'contracts_group', name: 'Hợp đồng đào tạo nghề (HĐĐT)', orderIndex: 52 },
   { code: 'fixed_term_contracts', parentCode: 'contracts_group', name: 'HĐLĐXĐTH (HĐXĐTH)', orderIndex: 53 },
-  { code: 'created_contracts', parentCode: 'contracts_group', name: 'Hợp đồng đã tạo', orderIndex: 54 },
+  { code: 'indefinite_contracts', parentCode: 'contracts_group', name: 'HĐKXĐ (Không xác định thời hạn)', orderIndex: 54 },
+  { code: 'created_contracts', parentCode: 'contracts_group', name: 'Hợp đồng đã tạo', orderIndex: 55 },
 
   // Nhóm Biến động nhân sự
   { code: 'appointments_group', parentCode: '', name: 'Biến động nhân sự', orderIndex: 60 },

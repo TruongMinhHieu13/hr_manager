@@ -133,6 +133,24 @@ export function isFixedTermContractType(loaiHd?: string | null): boolean {
 }
 
 /**
+ * Kiểm tra loại hợp đồng có phải là HĐLĐ không xác định thời hạn (HĐKXĐ / HĐKXĐTH) không.
+ */
+export function isIndefiniteContractType(loaiHd?: string | null): boolean {
+  const upper = String(loaiHd || '').trim().toUpperCase();
+  if (!upper) return false;
+  return (
+    upper === 'HĐKXĐ' ||
+    upper === 'HDKXD' ||
+    upper === 'HĐKXĐTH' ||
+    upper === 'HDKXDTH' ||
+    upper === 'HĐLĐKXĐ' ||
+    upper === 'HDLDKXD' ||
+    upper.includes('KHÔNG XÁC ĐỊNH') ||
+    upper.includes('KHONG XAC DINH')
+  );
+}
+
+/**
  * Kiểm tra loại hợp đồng có phải là HĐ thử việc (HĐTV) hoặc HĐ đào tạo (HĐĐT) không.
  */
 export function isProbationOrTrainingContractType(loaiHd?: string | null): boolean {
@@ -152,7 +170,7 @@ export function isProbationOrTrainingContractType(loaiHd?: string | null): boole
 
 /**
  * Trả về ngày ký cố định theo loại hợp đồng:
- * - HĐLĐXĐTH: ngày bắt đầu hợp đồng trừ 1 ngày
+ * - HĐLĐXĐTH / HĐKXĐ: cố định = ngày bắt đầu hợp đồng trừ 1 ngày
  * - HĐTV / HĐĐT: ngày bắt đầu vào làm
  * - Loại khác: ưu tiên ngayKyHopDong -> ngày vào làm -> ngày bắt đầu
  */
@@ -166,7 +184,7 @@ export function resolveFixedContractSignDate(
   const join = String(joinDateRaw || '').trim();
   const fallback = String(fallbackSignDate || '').trim();
 
-  if (isFixedTermContractType(loaiHd)) {
+  if (isFixedTermContractType(loaiHd) || isIndefiniteContractType(loaiHd)) {
     return computeContractSignDate(start || join) || fallback || start || join || '';
   }
   if (isProbationOrTrainingContractType(loaiHd)) {
