@@ -5,6 +5,8 @@ import { pool } from './db.js';
 import { hashPassword, verifyPassword, syncPermissionsAndMenus } from './rbacDb.js';
 import { PERMISSIONS_CATALOG, MODULE_LABELS } from './rbacCatalog.js';
 import {
+  REMEMBER_SESSION_TTL_DAYS,
+  SESSION_TTL_HOURS,
   authenticate,
   getClientIp,
   hasPermission,
@@ -22,7 +24,6 @@ import {
 } from './importHistoryService.js';
 
 const router = express.Router();
-const SESSION_TTL_HOURS = 12;
 
 function formatUserResponse(ctx) {
   return {
@@ -49,6 +50,7 @@ router.post('/auth/login', async (req, res) => {
   const userAgent = req.headers['user-agent'] || '';
   const username = String(req.body?.username || '').trim();
   const password = String(req.body?.password || '');
+  const rememberMe = Boolean(req.body?.rememberMe);
 
   if (!username || !password) {
     return res.status(400).json({
@@ -113,12 +115,15 @@ router.post('/auth/login', async (req, res) => {
     const rawToken = crypto.randomBytes(32).toString('hex');
     const tokenHash = hashToken(rawToken);
     const sessionId = `sess_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const expiresAt = new Date(Date.now() + SESSION_TTL_HOURS * 60 * 60 * 1000);
+    const ttlMs = rememberMe
+      ? REMEMBER_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000
+      : SESSION_TTL_HOURS * 60 * 60 * 1000;
+    const expiresAt = new Date(Date.now() + ttlMs);
 
     await pool.query(
-      `INSERT INTO user_sessions (id, token_hash, user_id, ip_address, user_agent, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [sessionId, tokenHash, userRow.id, ipAddress, userAgent.slice(0, 500), expiresAt]
+      `INSERT INTO user_sessions (id, token_hash, user_id, ip_address, user_agent, remember_me, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [sessionId, tokenHash, userRow.id, ipAddress, userAgent.slice(0, 500), rememberMe, expiresAt]
     );
 
     await pool.query(`UPDATE users SET last_login_at = NOW() WHERE id = $1`, [userRow.id]);
@@ -145,6 +150,7 @@ router.post('/auth/login', async (req, res) => {
     return res.json({
       success: true,
       token: rawToken,
+      rememberMe,
       expiresAt: expiresAt.toISOString(),
       user: formatUserResponse(ctx),
     });

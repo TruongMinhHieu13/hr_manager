@@ -105,6 +105,7 @@ import { UniformCampaignsView } from './components/uniforms/UniformCampaignsView
 import { UniformTrackingView } from './components/uniforms/UniformTrackingView';
 import { UniformReportsView } from './components/uniforms/UniformReportsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { WebsiteChatbox } from './components/WebsiteChatbox';
 import { triggerBrowserCtrlP } from './utils/nativePrint';
 import { sortEmployeesNewestFirst, sortEmployeesByMsnv, isContractTerminated } from './utils/employeeUtils';
 import {
@@ -2683,6 +2684,9 @@ export default function App() {
           handleOpenPrintDialog(ids);
         }}
       />
+
+      {/* Floating Website Analytics Chatbox */}
+      <WebsiteChatbox activeTab={activeTab} onNavigate={setActiveTab} />
     </div>
   );
 }

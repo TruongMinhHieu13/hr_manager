@@ -144,10 +144,12 @@ export async function initRbacTablesAndSeed() {
         user_id VARCHAR(100) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         ip_address VARCHAR(100) DEFAULT '',
         user_agent TEXT DEFAULT '',
+        remember_me BOOLEAN NOT NULL DEFAULT FALSE,
         expires_at TIMESTAMPTZ NOT NULL,
         revoked_at TIMESTAMPTZ,
         created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
       );
+      ALTER TABLE user_sessions ADD COLUMN IF NOT EXISTS remember_me BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE UNIQUE INDEX IF NOT EXISTS uq_user_sessions_token_hash ON user_sessions(token_hash);
       CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
       CREATE INDEX IF NOT EXISTS idx_user_sessions_token ON user_sessions(token_hash);

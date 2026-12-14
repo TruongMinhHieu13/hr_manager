@@ -61,7 +61,7 @@ export const LoginView: React.FC = () => {
           localStorage.removeItem(REMEMBER_USER_KEY);
         } catch {}
       }
-      await login(cleanUser, password);
+      await login(cleanUser, password, rememberMe);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Đăng nhập thất bại.');
     } finally {

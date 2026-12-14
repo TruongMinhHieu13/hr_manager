@@ -1,6 +1,10 @@
 import crypto from 'crypto';
 import { pool } from './db.js';
 
+export const SESSION_TTL_HOURS = 12;
+export const REMEMBER_SESSION_TTL_DAYS = 30;
+const REMEMBER_SESSION_RENEW_WINDOW_DAYS = 5;
+
 export function getClientIp(req) {
   const xff = req.headers['x-forwarded-for'];
   if (typeof xff === 'string' && xff.trim()) {
@@ -212,7 +216,8 @@ export async function authenticate(req, res, next) {
 
     const tokenHash = hashToken(token);
     const sessRes = await pool.query(
-      `SELECT s.id AS "sessionId", s.user_id AS "userId", s.expires_at AS "expiresAt", s.revoked_at AS "revokedAt"
+      `SELECT s.id AS "sessionId", s.user_id AS "userId", s.expires_at AS "expiresAt",
+              s.revoked_at AS "revokedAt", s.remember_me AS "rememberMe"
        FROM user_sessions s
        WHERE s.token_hash = $1
        LIMIT 1`,
@@ -234,6 +239,21 @@ export async function authenticate(req, res, next) {
         code: 'SESSION_EXPIRED',
         error: 'Phiên đăng nhập đã hết hạn hoặc bị thu hồi. Vui lòng đăng nhập lại.',
       });
+    }
+
+    // Tự động gia hạn trượt (sliding expiration) cho phiên có "Ghi nhớ đăng nhập"
+    if (session.rememberMe) {
+      const rememberTtlMs = REMEMBER_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
+      const renewThresholdMs = (REMEMBER_SESSION_TTL_DAYS - REMEMBER_SESSION_RENEW_WINDOW_DAYS) * 24 * 60 * 60 * 1000;
+      const remainingMs = new Date(session.expiresAt).getTime() - Date.now();
+      if (remainingMs < renewThresholdMs) {
+        const nextExpiresAt = new Date(Date.now() + rememberTtlMs);
+        pool
+          .query(`UPDATE user_sessions SET expires_at = $2 WHERE id = $1`, [session.sessionId, nextExpiresAt])
+          .catch((err) => {
+            console.error('[Auth Middleware] Lỗi gia hạn phiên đăng nhập:', err.message);
+          });
+      }
     }
 
     const userContext = await loadUserContext(session.userId);

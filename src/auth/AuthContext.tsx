@@ -16,7 +16,7 @@ interface AuthContextValue {
   isLoading: boolean;
   authNotice: string;
   isSuperAdmin: boolean;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, rememberMe?: boolean) => Promise<void>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
   hasPermission: (permOrArray: string | string[], mode?: 'any' | 'all') => boolean;
@@ -62,8 +62,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void refreshMe();
   }, [refreshMe]);
 
-  const login = useCallback(async (username: string, password: string) => {
-    const res = await rbacApi.login(username, password);
+  const login = useCallback(async (username: string, password: string, rememberMe = false) => {
+    const res = await rbacApi.login(username, password, rememberMe);
     setStoredAuthToken(res.token);
     setAuthNotice('');
     setUser(res.user);

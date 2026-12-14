@@ -38,11 +38,15 @@ export function fileToBase64(file: File): Promise<string> {
 
 export const rbacApi = {
   // Auth
-  async login(username: string, password: string): Promise<{ token: string; user: AuthUser }> {
+  async login(
+    username: string,
+    password: string,
+    rememberMe = false
+  ): Promise<{ token: string; user: AuthUser; rememberMe?: boolean; expiresAt?: string }> {
     return apiJson('/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, rememberMe }),
     });
   },
   async logout(): Promise<void> {

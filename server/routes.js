@@ -12,6 +12,7 @@ import trainingPlanRouter from './trainingPlanRoutes.js';
 import uniformRouter from './uniformRoutes.js';
 import rbacRouter from './rbacRoutes.js';
 import systemResetRouter from './systemResetRoutes.js';
+import assistantRouter from './assistantRoutes.js';
 import {
   authenticate,
   filterSensitiveEmployeeFields,
@@ -114,6 +115,8 @@ router.use(trainingPlanRouter);
 router.use(uniformRouter);
 // Tích hợp router Reset toàn bộ dữ liệu dự án (chỉ ADMIN CHÍNH)
 router.use('/system-reset', systemResetRouter);
+// Tích hợp router Trợ lý phân tích website nội bộ
+router.use(assistantRouter);
 
 // Chuẩn hóa tiếng Việt: xử lý triệt để lỗi tách dấu, lỗi VIQR, và chuẩn hóa Unicode sang dạng dựng sẵn NFC
 export function cleanVietnameseDiacritics(str) {
