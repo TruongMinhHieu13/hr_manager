@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { apiFetch } from '../auth/fetchInterceptor';
 import {
   History,
   Calendar,
@@ -34,7 +35,7 @@ export const WorkHistoryTab: React.FC<WorkHistoryTabProps> = ({
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch(`/api/work-history/by-employee/${employeeId}`, {
+      const res = await apiFetch(`/api/work-history/by-employee/${employeeId}`, {
         headers: { 'x-user-role': userRole }
       });
       if (!res.ok) throw new Error('Không thể tải lịch sử làm việc');

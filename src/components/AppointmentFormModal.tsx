@@ -43,6 +43,22 @@ interface AppointmentFormModalProps {
 
 const MAX_FILE_SIZE = 15 * 1024 * 1024; // 15MB
 
+const STANDARD_POSITION_TITLES = [
+  'Công nhân',
+  'Nhân viên',
+  'Tổ phó',
+  'Tổ trưởng',
+  'Nhóm trưởng',
+  'Trưởng nhóm',
+  'Thủ kho',
+  'Phó phòng',
+  'Trưởng phòng',
+  'Phó Quản đốc',
+  'Quản đốc',
+  'Trưởng Bộ phận',
+  'Giám đốc',
+];
+
 const MOVEMENT_TYPE_META: Record<
   DecisionType,
   { label: string; desc: string; colorClass: string }
@@ -54,7 +70,7 @@ const MOVEMENT_TYPE_META: Record<
   },
   bo_nhiem: {
     label: 'Bổ nhiệm chức vụ',
-    desc: 'Giao chức vụ mới hoặc nâng nhân viên lên vị trí quản lý',
+    desc: 'Giao chức vụ mới và cập nhật đủ 3 cấp đơn vị, công việc, chức vụ',
     colorClass: 'bg-blue-100 text-blue-700',
   },
   mien_nhiem: {
@@ -68,6 +84,15 @@ const MOVEMENT_TYPE_META: Record<
     colorClass: 'bg-amber-100 text-amber-800',
   },
 };
+
+function normalizeText(value?: string | null): string {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
 
 export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
   isOpen,
@@ -90,6 +115,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
   const [showEmpDropdown, setShowEmpDropdown] = useState(false);
 
   const [positionTitle, setPositionTitle] = useState('');
+  const [jobTitle, setJobTitle] = useState('');
   const [divisionId, setDivisionId] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [departmentName, setDepartmentName] = useState('');
@@ -120,12 +146,22 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Gợi ý danh sách chức vụ / công việc hiện có từ hồ sơ nhân viên
-  const existingPositions = useMemo(() => {
+  // Gợi ý danh sách Chức vụ (tách riêng với Công việc)
+  const existingPositionTitles = useMemo(() => {
+    const set = new Set<string>(STANDARD_POSITION_TITLES);
+    employees.forEach((e) => {
+      const chucVu = (e.chucVu || '').trim();
+      if (chucVu) set.add(chucVu);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [employees]);
+
+  // Gợi ý danh sách Công việc hiện có từ hồ sơ nhân viên
+  const existingJobTitles = useMemo(() => {
     const set = new Set<string>();
     employees.forEach((e) => {
-      const pos = (e.congViec || e.jobTitle || e.chucVu || '').trim();
-      if (pos) set.add(pos);
+      const job = (e.congViec || e.jobTitle || '').trim();
+      if (job) set.add(job);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
   }, [employees]);
@@ -143,7 +179,10 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
         return (
           e.fullName.toLowerCase().includes(q) ||
           e.msnv.toLowerCase().includes(q) ||
-          (e.department || '').toLowerCase().includes(q)
+          (e.department || '').toLowerCase().includes(q) ||
+          (e.phongBan || '').toLowerCase().includes(q) ||
+          (e.congViec || '').toLowerCase().includes(q) ||
+          (e.chucVu || '').toLowerCase().includes(q)
         );
       })
       .slice(0, 30);
@@ -159,6 +198,12 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
     return subDepartments.filter((s) => s.departmentId === departmentId);
   }, [subDepartments, departmentId]);
 
+  // Khi chọn chức vụ mới (Bổ nhiệm hoặc có nhập Chức vụ/Công việc ở Thuyên chuyển/Điều động)
+  // thì yêu cầu đủ 3 cấp đơn vị + Công việc + Chức vụ
+  const requiresCompletePositionAnd3Levels =
+    decisionType !== 'mien_nhiem' &&
+    (decisionType === 'bo_nhiem' || Boolean(positionTitle.trim()) || Boolean(jobTitle.trim()));
+
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
@@ -170,11 +215,38 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
       setSelectedEmployeeId(initialDecision.employeeId);
       setEmployeeSearch(`${initialDecision.msnv} - ${initialDecision.fullName}`);
       setPositionTitle(initialDecision.positionTitle || '');
-      setDivisionId(initialDecision.divisionId || '');
-      setDepartmentId(initialDecision.departmentId || '');
-      setDepartmentName(initialDecision.departmentName || '');
-      setSubDepartmentId(initialDecision.subDepartmentId || '');
-      setSubDepartmentName(initialDecision.subDepartmentName || '');
+      setJobTitle(initialDecision.jobTitle || '');
+
+      let resolvedDept =
+        departments.find((d) => d.id === initialDecision.departmentId) ||
+        departments.find((d) => normalizeText(d.name) === normalizeText(initialDecision.departmentName));
+
+      let resolvedDiv =
+        divisions.find((div) => div.id === (initialDecision.divisionId || resolvedDept?.divisionId)) ||
+        divisions.find((div) => normalizeText(div.name) === normalizeText(initialDecision.divisionName));
+
+      const deptIdForSub = resolvedDept?.id || initialDecision.departmentId || '';
+      const subNameCandidate = initialDecision.subDepartmentName || initialDecision.newSubDepartment || '';
+      let resolvedSub =
+        subDepartments.find((s) => s.id === initialDecision.subDepartmentId) ||
+        subDepartments.find(
+          (s) =>
+            (!deptIdForSub || s.departmentId === deptIdForSub) &&
+            normalizeText(s.name) === normalizeText(subNameCandidate)
+        );
+
+      if (!resolvedDept && resolvedSub) {
+        resolvedDept = departments.find((d) => d.id === resolvedSub?.departmentId);
+        if (!resolvedDiv && resolvedDept?.divisionId) {
+          resolvedDiv = divisions.find((div) => div.id === resolvedDept?.divisionId);
+        }
+      }
+
+      setDivisionId(resolvedDiv?.id || initialDecision.divisionId || '');
+      setDepartmentId(resolvedDept?.id || initialDecision.departmentId || '');
+      setDepartmentName(resolvedDept?.name || initialDecision.departmentName || '');
+      setSubDepartmentId(resolvedSub?.id || initialDecision.subDepartmentId || '');
+      setSubDepartmentName(resolvedSub?.name || subNameCandidate || '');
       setNewBranch(initialDecision.newBranch || '');
       setDecisionNumber(initialDecision.decisionNumber || '');
       setSignDate(initialDecision.signDate || todayStr);
@@ -191,6 +263,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
       setSelectedEmployeeId('');
       setEmployeeSearch('');
       setPositionTitle('');
+      setJobTitle('');
       setDivisionId('');
       setDepartmentId('');
       setDepartmentName('');
@@ -208,31 +281,78 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
       setNotes('');
       setExistingAttachmentName('');
     }
-  }, [isOpen, mode, initialDecision, initialDecisionType, todayStr]);
+  }, [isOpen, mode, initialDecision, initialDecisionType, todayStr, divisions, departments, subDepartments]);
+
+  const applyEmployeeDefaults = (emp: Employee, targetType: DecisionType) => {
+    const matchedSubById = emp.subDepartmentId
+      ? subDepartments.find((s) => s.id === emp.subDepartmentId)
+      : undefined;
+
+    const matchedDept =
+      departments.find((d) => d.id === emp.departmentId) ||
+      (matchedSubById ? departments.find((d) => d.id === matchedSubById.departmentId) : undefined) ||
+      departments.find(
+        (d) =>
+          (emp.kyHieuPb && normalizeText(d.code) === normalizeText(emp.kyHieuPb)) ||
+          (emp.phongBan && normalizeText(d.name) === normalizeText(emp.phongBan)) ||
+          (emp.department && normalizeText(d.name) === normalizeText(emp.department))
+      );
+
+    const matchedDiv =
+      divisions.find((div) => div.id === (emp.divisionId || matchedDept?.divisionId)) ||
+      divisions.find((div) => emp.khoi && normalizeText(div.name) === normalizeText(emp.khoi));
+
+    const subCandidates = matchedDept
+      ? subDepartments.filter((s) => s.departmentId === matchedDept.id)
+      : subDepartments;
+    const empSubText = emp.phongBanCon || emp.boPhan || emp.department || '';
+    const matchedSub =
+      matchedSubById ||
+      subCandidates.find((s) => empSubText && normalizeText(s.name) === normalizeText(empSubText));
+
+    setDivisionId(matchedDiv?.id || matchedDept?.divisionId || '');
+    setDepartmentId(matchedDept?.id || '');
+    setDepartmentName(matchedDept?.name || emp.phongBan || emp.department || '');
+    setSubDepartmentId(matchedSub?.id || '');
+    setSubDepartmentName(matchedSub?.name || (matchedDept && empSubText ? empSubText : ''));
+
+    const empChucVu = (emp.chucVu || '').trim();
+    const empCongViec = (emp.congViec || emp.jobTitle || '').trim();
+
+    if (targetType === 'mien_nhiem') {
+      setPositionTitle(empChucVu || empCongViec);
+      setJobTitle('');
+    } else if (targetType === 'thuyen_chuyen' || targetType === 'dieu_dong') {
+      setPositionTitle(empChucVu);
+      setJobTitle(empCongViec);
+    } else {
+      // Bổ nhiệm: để trống để người dùng chọn/nhập chức vụ & công việc mới rõ ràng
+      setPositionTitle('');
+      setJobTitle('');
+    }
+  };
 
   const handleSelectEmployee = (emp: Employee) => {
     setSelectedEmployeeId(emp.id);
     setEmployeeSearch(`${emp.msnv} - ${emp.fullName}`);
     setShowEmpDropdown(false);
+    applyEmployeeDefaults(emp, decisionType);
+  };
 
-    const matchedDept = departments.find(
-      (d) => d.id === emp.departmentId || d.name === emp.department
-    );
-    if (matchedDept) {
-      setDivisionId(matchedDept.divisionId || '');
-      setDepartmentId(matchedDept.id);
-      setDepartmentName(matchedDept.name);
-    } else {
-      setDepartmentId('');
-      setDepartmentName(emp.department || '');
+  const handleChangeDecisionType = (nextType: DecisionType) => {
+    setDecisionType(nextType);
+    setError(null);
+    if (selectedEmployee && mode === 'create') {
+      applyEmployeeDefaults(selectedEmployee, nextType);
     }
+  };
 
-    const currentPos = emp.congViec || emp.jobTitle || emp.chucVu || '';
-    if (decisionType === 'mien_nhiem') {
-      setPositionTitle(currentPos);
-    } else if (decisionType === 'thuyen_chuyen' || decisionType === 'dieu_dong') {
-      setPositionTitle(currentPos);
-    }
+  const handleDivisionChange = (nextDivId: string) => {
+    setDivisionId(nextDivId);
+    setDepartmentId('');
+    setDepartmentName('');
+    setSubDepartmentId('');
+    setSubDepartmentName('');
   };
 
   const handleDepartmentChange = (deptId: string) => {
@@ -243,6 +363,8 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
     if (dept) {
       setDepartmentName(dept.name);
       if (dept.divisionId) setDivisionId(dept.divisionId);
+    } else {
+      setDepartmentName('');
     }
   };
 
@@ -283,10 +405,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
       setError('Vui lòng chọn nhân viên.');
       return;
     }
-    if (decisionType === 'bo_nhiem' && !positionTitle.trim()) {
-      setError('Vui lòng nhập chức vụ được bổ nhiệm.');
-      return;
-    }
+
     if (decisionType === 'mien_nhiem') {
       if (!positionTitle.trim()) {
         setError('Vui lòng nhập chức vụ bị miễn nhiệm.');
@@ -296,7 +415,33 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
         setError('Vui lòng nhập lý do miễn nhiệm.');
         return;
       }
+    } else if (requiresCompletePositionAnd3Levels) {
+      if (!positionTitle.trim()) {
+        setError(
+          decisionType === 'bo_nhiem'
+            ? 'Vui lòng chọn hoặc nhập Chức vụ được bổ nhiệm.'
+            : 'Vui lòng chọn hoặc nhập Chức vụ mới.'
+        );
+        return;
+      }
+      if (!jobTitle.trim()) {
+        setError('Vui lòng nhập đầy đủ Công việc mới (cùng với Chức vụ mới).');
+        return;
+      }
+      if (!divisionId) {
+        setError('Vui lòng chọn đầy đủ Cấp 1 (Khối).');
+        return;
+      }
+      if (!departmentId) {
+        setError('Vui lòng chọn đầy đủ Cấp 2 (Phòng ban).');
+        return;
+      }
+      if (filteredSubDepartments.length > 0 && !subDepartmentId) {
+        setError('Vui lòng chọn đầy đủ Cấp 3 (Phòng ban con / Bộ phận con).');
+        return;
+      }
     }
+
     if (decisionType === 'dieu_dong' && !reason.trim()) {
       setError('Vui lòng nhập lý do điều động.');
       return;
@@ -315,17 +460,20 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
     }
 
     const selectedDiv = divisions.find((d) => d.id === divisionId);
+    const selectedDept = departments.find((d) => d.id === departmentId);
+    const selectedSub = subDepartments.find((s) => s.id === subDepartmentId);
 
     const payload: Record<string, unknown> = {
       decisionType,
       employeeId: selectedEmployeeId,
       positionTitle: positionTitle.trim(),
+      jobTitle: jobTitle.trim(),
       divisionId,
       divisionName: selectedDiv?.name || '',
       departmentId,
-      departmentName: departmentName.trim(),
+      departmentName: selectedDept?.name || departmentName.trim(),
       subDepartmentId,
-      subDepartmentName,
+      subDepartmentName: selectedSub?.name || subDepartmentName.trim(),
       newBranch: newBranch.trim(),
       decisionNumber: decisionNumber.trim(),
       signDate,
@@ -367,6 +515,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
 
   const meta = MOVEMENT_TYPE_META[decisionType];
   const isFutureEffective = effectiveDate > todayStr;
+  const subDeptRequired = requiresCompletePositionAnd3Levels && filteredSubDepartments.length > 0;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-3 sm:p-4">
@@ -416,7 +565,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                   <button
                     key={t}
                     type="button"
-                    onClick={() => setDecisionType(t)}
+                    onClick={() => handleChangeDecisionType(t)}
                     className={`px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer text-left ${
                       decisionType === t
                         ? 'border-blue-600 bg-blue-50 text-blue-800 shadow-2xs'
@@ -456,7 +605,7 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                   setShowEmpDropdown(true);
                   if (selectedEmployeeId) setSelectedEmployeeId('');
                 }}
-                placeholder="Tìm theo MSNV, Họ và tên hoặc Phòng ban..."
+                placeholder="Tìm theo MSNV, Họ và tên, Phòng ban, Công việc..."
                 className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100 disabled:text-slate-600"
               />
             </div>
@@ -478,8 +627,11 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                           {emp.msnv} - {emp.fullName}
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {emp.donVi ? `${emp.donVi} • ` : ''}
-                          {emp.department || 'Chưa phân bổ'} • Vị trí: {emp.congViec || emp.jobTitle || emp.chucVu || 'Chưa có'}
+                          {[emp.khoi, emp.phongBan, emp.phongBanCon || emp.boPhan || emp.department]
+                            .filter(Boolean)
+                            .join(' → ') || 'Chưa phân bổ đơn vị'}{' '}
+                          • Công việc: {emp.congViec || emp.jobTitle || 'Chưa có'} • Chức vụ:{' '}
+                          {emp.chucVu || 'Chưa có'}
                         </div>
                       </div>
                       <UserCheck className="w-4 h-4 text-blue-600 shrink-0" />
@@ -495,86 +647,62 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                   MSNV: <strong className="text-slate-800">{selectedEmployee.msnv}</strong>
                 </span>
                 <span>
-                  Chi nhánh hiện tại: <strong className="text-slate-800">{selectedEmployee.donVi || 'Chưa có'}</strong>
-                </span>
-                <span>
-                  Phòng ban hiện tại: <strong className="text-slate-800">{selectedEmployee.department || 'Chưa có'}</strong>
-                </span>
-                <span>
-                  Chức vụ / Vị trí hiện tại:{' '}
-                  <strong className="text-blue-700">
-                    {selectedEmployee.congViec || selectedEmployee.jobTitle || selectedEmployee.chucVu || 'Chưa có'}
+                  Cơ cấu hiện tại:{' '}
+                  <strong className="text-slate-800">
+                    {[
+                      selectedEmployee.khoi,
+                      selectedEmployee.phongBan,
+                      selectedEmployee.phongBanCon || selectedEmployee.boPhan || selectedEmployee.department,
+                    ]
+                      .filter(Boolean)
+                      .join(' → ') || 'Chưa có'}
                   </strong>
+                </span>
+                <span>
+                  Công việc hiện tại:{' '}
+                  <strong className="text-slate-800">
+                    {selectedEmployee.congViec || selectedEmployee.jobTitle || 'Chưa có'}
+                  </strong>
+                </span>
+                <span>
+                  Chức vụ hiện tại:{' '}
+                  <strong className="text-blue-700">{selectedEmployee.chucVu || 'Chưa có'}</strong>
                 </span>
               </div>
             )}
           </div>
 
-          {/* Chức vụ / Vị trí & Số quyết định (không bắt buộc) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                {decisionType === 'bo_nhiem'
-                  ? 'Chức vụ được bổ nhiệm *'
-                  : decisionType === 'mien_nhiem'
-                    ? 'Chức vụ bị miễn nhiệm *'
-                    : 'Chức vụ / Vị trí công việc mới (để trống nếu giữ nguyên)'}
-              </label>
-              <input
-                type="text"
-                list="movement-position-suggestions"
-                value={positionTitle}
-                onChange={(e) => setPositionTitle(e.target.value)}
-                placeholder="VD: Trưởng phòng, Tổ trưởng, Nhân viên kỹ thuật..."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-              <datalist id="movement-position-suggestions">
-                {existingPositions.map((pos) => (
-                  <option key={pos} value={pos} />
-                ))}
-              </datalist>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Số quyết định <span className="text-slate-400 font-normal">(Không bắt buộc)</span>
-              </label>
-              <input
-                type="text"
-                value={decisionNumber}
-                onChange={(e) => setDecisionNumber(e.target.value)}
-                placeholder="Nhập số quyết định nếu có..."
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-            </div>
-          </div>
-
-          {/* Phòng ban & Chi nhánh (text) */}
+          {/* Cơ cấu tổ chức 3 cấp */}
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
-              <Building2 className="w-4 h-4 text-blue-600" />
-              <span>
-                {decisionType === 'dieu_dong'
-                  ? 'Đơn vị / Phòng ban & Chi nhánh được điều động đến'
-                  : decisionType === 'thuyen_chuyen'
-                    ? 'Phòng ban & Chi nhánh mới'
-                    : 'Phòng ban / Đơn vị công tác'}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
+                <Building2 className="w-4 h-4 text-blue-600" />
+                <span>
+                  {decisionType === 'dieu_dong'
+                    ? 'Cơ cấu 3 cấp & Chi nhánh được điều động đến'
+                    : decisionType === 'thuyen_chuyen'
+                      ? 'Cơ cấu 3 cấp & Chi nhánh mới'
+                      : 'Cơ cấu tổ chức 3 cấp áp dụng'}
+                </span>
+              </div>
+              {requiresCompletePositionAnd3Levels && (
+                <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md">
+                  Bắt buộc đủ 3 cấp + Công việc + Chức vụ
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">Khối</label>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  1. Khối (Cấp 1){requiresCompletePositionAnd3Levels ? ' *' : ''}
+                </label>
                 <select
                   value={divisionId}
-                  onChange={(e) => {
-                    setDivisionId(e.target.value);
-                    setDepartmentId('');
-                    setSubDepartmentId('');
-                  }}
+                  onChange={(e) => handleDivisionChange(e.target.value)}
                   className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="">-- Tất cả khối --</option>
+                  <option value="">-- Chọn Khối (Cấp 1) --</option>
                   {divisions.map((div) => (
                     <option key={div.id} value={div.id}>
                       {div.name}
@@ -584,13 +712,15 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">Phòng ban / Đơn vị</label>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  2. Phòng ban (Cấp 2){requiresCompletePositionAnd3Levels ? ' *' : ''}
+                </label>
                 <select
                   value={departmentId}
                   onChange={(e) => handleDepartmentChange(e.target.value)}
                   className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                 >
-                  <option value="">-- Giữ nguyên / Chọn phòng ban --</option>
+                  <option value="">-- Chọn Phòng ban (Cấp 2) --</option>
                   {filteredDepartments.map((dept) => (
                     <option key={dept.id} value={dept.id}>
                       {dept.name}
@@ -600,7 +730,9 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">Bộ phận con</label>
+                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                  3. Phòng ban con (Cấp 3){subDeptRequired ? ' *' : ''}
+                </label>
                 <select
                   value={subDepartmentId}
                   disabled={filteredSubDepartments.length === 0}
@@ -612,7 +744,11 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                   }}
                   className="w-full px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-100"
                 >
-                  <option value="">-- Không chọn --</option>
+                  <option value="">
+                    {departmentId && filteredSubDepartments.length === 0
+                      ? '-- Không có bộ phận con --'
+                      : '-- Chọn Bộ phận con (Cấp 3) --'}
+                  </option>
                   {filteredSubDepartments.map((sub) => (
                     <option key={sub.id} value={sub.id}>
                       {sub.name}
@@ -636,6 +772,70 @@ export const AppointmentFormModal: React.FC<AppointmentFormModalProps> = ({
                 />
               </div>
             )}
+          </div>
+
+          {/* Chức vụ mới, Công việc mới & Số quyết định */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {decisionType === 'bo_nhiem'
+                  ? 'Chức vụ mới *'
+                  : decisionType === 'mien_nhiem'
+                    ? 'Chức vụ bị miễn nhiệm *'
+                    : `Chức vụ mới${requiresCompletePositionAnd3Levels ? ' *' : ''}`}
+              </label>
+              <input
+                type="text"
+                list="movement-position-title-suggestions"
+                value={positionTitle}
+                onChange={(e) => setPositionTitle(e.target.value)}
+                placeholder="VD: Tổ trưởng, Phó phòng, Trưởng phòng..."
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <datalist id="movement-position-title-suggestions">
+                {existingPositionTitles.map((pos) => (
+                  <option key={pos} value={pos} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                {decisionType === 'mien_nhiem'
+                  ? 'Công việc sau miễn nhiệm'
+                  : `Công việc mới${requiresCompletePositionAnd3Levels ? ' *' : ''}`}
+              </label>
+              <input
+                type="text"
+                list="movement-job-title-suggestions"
+                value={jobTitle}
+                onChange={(e) => setJobTitle(e.target.value)}
+                placeholder={
+                  decisionType === 'mien_nhiem'
+                    ? 'VD: Nhân viên, Công nhân may...'
+                    : 'VD: Tổ trưởng chuyền may, Nhân viên IT...'
+                }
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              <datalist id="movement-job-title-suggestions">
+                {existingJobTitles.map((job) => (
+                  <option key={job} value={job} />
+                ))}
+              </datalist>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Số quyết định <span className="text-slate-400 font-normal">(Không bắt buộc)</span>
+              </label>
+              <input
+                type="text"
+                value={decisionNumber}
+                onChange={(e) => setDecisionNumber(e.target.value)}
+                placeholder="Nhập số quyết định nếu có..."
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
           </div>
 
           {/* Các mốc thời gian & Người phê duyệt */}

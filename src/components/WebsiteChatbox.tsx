@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { apiFetch } from '../auth/fetchInterceptor';
 import {
   Bot,
   X,
@@ -146,7 +147,7 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
 
   const loadConfig = async () => {
     try {
-      const res = await fetch(`${API_BASE}/assistant/config`);
+      const res = await apiFetch(`${API_BASE}/assistant/config`);
       const json = await res.json();
       if (res.ok && json.success && json.config) {
         setAiConfig(json.config);
@@ -190,7 +191,7 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
       if (geminiKeyInput.trim()) {
         payload.geminiApiKey = geminiKeyInput.trim();
       }
-      const res = await fetch(`${API_BASE}/assistant/config`, {
+      const res = await apiFetch(`${API_BASE}/assistant/config`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -242,7 +243,7 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
     const timeoutId = setTimeout(() => controller.abort(), 35000);
 
     try {
-      const res = await fetch(`${API_BASE}/assistant/chat`, {
+      const res = await apiFetch(`${API_BASE}/assistant/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
@@ -304,7 +305,7 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
     setDownloadingUrl(exp.url);
     try {
       const fullUrl = exp.url.startsWith('/api') ? exp.url : `${API_BASE}${exp.url}`;
-      const res = await fetch(fullUrl);
+      const res = await apiFetch(fullUrl);
       if (!res.ok) {
         throw new Error(`Không thể tải file Excel (HTTP ${res.status})`);
       }

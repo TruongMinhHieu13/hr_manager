@@ -37,7 +37,9 @@ export const CardDesignerView: React.FC<CardDesignerViewProps> = ({
   employees,
 }) => {
   const [draft, setDraft] = useState<CardTemplate>(selectedTemplate);
-  const [previewEmployeeId, setPreviewEmployeeId] = useState<string>('sample');
+  const [previewEmployeeId, setPreviewEmployeeId] = useState<string>(
+    () => employees[0]?.id || 'placeholder'
+  );
   const [previewScale, setPreviewScale] = useState<number>(1.6);
   const [activeSubTab, setActiveSubTab] = useState<
     'layout' | 'typography' | 'position'
@@ -51,12 +53,12 @@ export const CardDesignerView: React.FC<CardDesignerViewProps> = ({
     setSaveMessage(null);
   };
 
-  const sampleDemoEmployee: Employee = {
-    id: 'sample',
-    msnv: '06868',
-    fullName: 'TÊN NHÂN VIÊN',
-    department: 'Bảo trì vận hành',
-    joinDate: '02/10/2026',
+  const blankPlaceholderEmployee: Employee = {
+    id: 'placeholder',
+    msnv: 'MSNV',
+    fullName: 'HỌ VÀ TÊN',
+    department: 'BỘ PHẬN',
+    joinDate: '--/--/----',
     photoUrl: '',
     printCount: 0,
     lastPrintedAt: '',
@@ -64,9 +66,9 @@ export const CardDesignerView: React.FC<CardDesignerViewProps> = ({
   };
 
   const previewEmployee: Employee =
-    previewEmployeeId === 'sample'
-      ? sampleDemoEmployee
-      : employees.find((e) => e.id === previewEmployeeId) || sampleDemoEmployee;
+    employees.find((e) => e.id === previewEmployeeId) ||
+    employees[0] ||
+    blankPlaceholderEmployee;
 
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -752,7 +754,9 @@ export const CardDesignerView: React.FC<CardDesignerViewProps> = ({
                   onChange={(e) => setPreviewEmployeeId(e.target.value)}
                   className="px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-slate-50"
                 >
-                  <option value="sample">06868 - TÊN NHÂN VIÊN (Demo)</option>
+                  {employees.length === 0 && (
+                    <option value="placeholder">Chưa có dữ liệu nhân viên</option>
+                  )}
                   {employees.map((emp) => (
                     <option key={emp.id} value={emp.id}>
                       {emp.msnv} - {emp.fullName}

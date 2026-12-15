@@ -52,6 +52,18 @@ const TAB_LABELS = {
 let aiTableReady = false;
 async function ensureAiSettingsTable() {
   if (aiTableReady) return;
+  try {
+    const check = await pool.query(
+      `SELECT to_regclass('public.ai_assistant_settings') IS NOT NULL AS exists`
+    );
+    if (check.rows[0]?.exists) {
+      aiTableReady = true;
+      return;
+    }
+  } catch {
+    // Fallback to CREATE TABLE below if introspection check fails
+  }
+
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ai_assistant_settings (
       id VARCHAR(50) PRIMARY KEY DEFAULT 'default',

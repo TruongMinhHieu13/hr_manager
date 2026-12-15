@@ -37,7 +37,6 @@ interface DashboardViewProps {
   onNavigate: (tab: ActiveTab) => void;
   onOpenImportModal?: () => void;
   onPrintDepartment?: (department: string) => void;
-  onSeedSampleEmployees?: () => Promise<void>;
   onOpenPrintDialog?: (employeeIds?: string[]) => void;
 }
 

@@ -1,3 +1,4 @@
+import { apiFetch } from './auth/fetchInterceptor';
 import {
   EmployeeUniformSize,
   UniformAdjustment,
@@ -17,7 +18,7 @@ import {
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${url}`, options);
+  const res = await apiFetch(`${API_BASE}${url}`, options);
   const text = await res.text();
   if (!text) {
     throw new Error(`Không nhận được phản hồi từ máy chủ API (HTTP ${res.status}). Vui lòng kiểm tra backend server.`);

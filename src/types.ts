@@ -337,6 +337,7 @@ export interface AppointmentDecision {
   msnv: string;
   fullName: string;
   positionTitle: string;
+  jobTitle?: string;
   divisionId?: string;
   divisionName?: string;
   departmentId?: string;
@@ -344,6 +345,8 @@ export interface AppointmentDecision {
   subDepartmentId?: string;
   subDepartmentName?: string;
   previousPosition?: string;
+  previousJobTitle?: string;
+  previousDivisionName?: string;
   previousDepartment?: string;
   previousBranch?: string;
   newBranch?: string;
@@ -406,7 +409,10 @@ export interface PositionHistoryItem {
   fullName: string;
   movementType?: DecisionType;
   positionTitle: string;
+  jobTitle?: string;
   previousPosition?: string;
+  previousJobTitle?: string;
+  previousDivisionName?: string;
   previousDepartment?: string;
   previousBranch?: string;
   newBranch?: string;
@@ -645,81 +651,6 @@ export const DEFAULT_CARD_TEMPLATES: Omit<CardTemplate, 'id' | 'ownerId' | 'crea
     backPhone: 'ĐT: (0251) 388 9999',
     showQrOnBack: true,
     isDefault: false,
-  },
-];
-
-export const SAMPLE_EMPLOYEES_SEED = [
-  {
-    msnv: '90993',
-    fullName: 'TRƯƠNG MINH HIẾU',
-    department: 'BP. Bảo trì vận hành',
-    joinDate: '02/10/2025',
-    photoUrl: '',
-    printCount: 1,
-    lastPrintedAt: '02/10/2025',
-  },
-  {
-    msnv: '90994',
-    fullName: 'NGUYỄN VĂN HOÀNG',
-    department: 'Bảo trì vận hành',
-    joinDate: '05/10/2026',
-    photoUrl: '',
-    printCount: 1,
-    lastPrintedAt: '05/10/2026',
-  },
-  {
-    msnv: '90995',
-    fullName: 'TRẦN THỊ MINH TÂM',
-    department: 'Kế toán - Tài chính',
-    joinDate: '12/09/2026',
-    photoUrl: '',
-    printCount: 1,
-    lastPrintedAt: '12/09/2026',
-  },
-  {
-    msnv: '90996',
-    fullName: 'LÊ QUỐC KHÁNH',
-    department: 'Sản xuất - Kỹ thuật',
-    joinDate: '15/08/2026',
-    photoUrl: '',
-    printCount: 1,
-    lastPrintedAt: '15/08/2026',
-  },
-  {
-    msnv: '90997',
-    fullName: 'PHẠM THỊ THU HÀ',
-    department: 'Hành chính - Nhân sự',
-    joinDate: '01/06/2026',
-    photoUrl: '',
-    printCount: 1,
-    lastPrintedAt: '01/06/2026',
-  },
-  {
-    msnv: '90998',
-    fullName: 'ĐỖ ĐỨC THẮNG',
-    department: 'Kho vận - Logistics',
-    joinDate: '20/10/2026',
-    photoUrl: '',
-    printCount: 1,
-    lastPrintedAt: '20/10/2026',
-  },
-  {
-    msnv: '90999',
-    fullName: 'VŨ HOÀNG NAM',
-    department: 'Kiểm soát chất lượng (QC)',
-    joinDate: '25/10/2026',
-    photoUrl: '',
-    printCount: 1,
-    lastPrintedAt: '25/10/2026',
-  },
-  {
-    msnv: '91000',
-    fullName: 'HOÀNG THỊ NGỌC ANH',
-    department: 'Kinh doanh - Xuất nhập khẩu',
-    joinDate: '01/11/2026',
-    photoUrl: '',
-    printCount: 1,
-    lastPrintedAt: '01/11/2026',
   },
 ];
 

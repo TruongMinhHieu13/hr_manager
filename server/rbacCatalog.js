@@ -63,7 +63,6 @@ export const SYSTEM_MENUS = [
 export const PERMISSIONS_CATALOG = [
   // 1. Dashboard
   { code: 'dashboard.view', name: 'Xem Dashboard tổng quan', moduleCode: 'dashboard', groupCode: 'general', description: 'Truy cập màn hình tổng quan nhân sự', isSensitive: false, isAdminOnly: false, menus: ['dashboard'] },
-  { code: 'dashboard.seed_sample', name: 'Tạo dữ liệu mẫu', moduleCode: 'dashboard', groupCode: 'manage', description: 'Khởi tạo dữ liệu nhân viên mẫu', isSensitive: false, isAdminOnly: false, menus: ['dashboard'] },
 
   // 2. Quản lý nhân viên
   { code: 'employee.view', name: 'Xem danh sách nhân viên', moduleCode: 'employees', groupCode: 'view', description: 'Xem danh sách nhân viên cơ bản', isSensitive: false, isAdminOnly: false, menus: ['employees'] },

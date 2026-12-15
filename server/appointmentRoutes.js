@@ -58,6 +58,69 @@ function requireDeletePermission(req, res, next) {
   next();
 }
 
+function getUserRole(req) {
+  return req.user?.username || req.user?.roles?.[0]?.code || 'admin';
+}
+
+async function validateMovementOrgAndPosition(client, {
+  decisionType,
+  positionTitle,
+  jobTitle,
+  divisionId,
+  divisionName,
+  departmentId,
+  departmentName,
+  subDepartmentId,
+  subDepartmentName,
+}) {
+  const cleanPos = String(positionTitle || '').trim();
+  const cleanJob = String(jobTitle || '').trim();
+  const cleanDivId = String(divisionId || '').trim();
+  const cleanDivName = String(divisionName || '').trim();
+  const cleanDeptId = String(departmentId || '').trim();
+  const cleanDeptName = String(departmentName || '').trim();
+  const cleanSubId = String(subDepartmentId || '').trim();
+  const cleanSubName = String(subDepartmentName || '').trim();
+
+  if (decisionType === 'mien_nhiem') {
+    if (!cleanPos) {
+      return 'Vui lòng nhập chức vụ bị miễn nhiệm.';
+    }
+    return null;
+  }
+
+  // Với Bổ nhiệm, Thuyên chuyển, Điều động: khi chọn/cập nhật chức vụ mới phải có đủ 3 cấp + Công việc + Chức vụ
+  const isAppointingOrSettingPosition = decisionType === 'bo_nhiem' || Boolean(cleanPos) || Boolean(cleanJob);
+  if (isAppointingOrSettingPosition) {
+    if (!cleanPos) {
+      return decisionType === 'bo_nhiem'
+        ? 'Vui lòng nhập chức vụ được bổ nhiệm.'
+        : 'Vui lòng nhập chức vụ mới.';
+    }
+    if (!cleanJob) {
+      return 'Vui lòng nhập công việc mới (đủ Công việc và Chức vụ).';
+    }
+    if (!cleanDivId && !cleanDivName) {
+      return 'Vui lòng chọn đầy đủ Cấp 1 (Khối).';
+    }
+    if (!cleanDeptId && !cleanDeptName) {
+      return 'Vui lòng chọn đầy đủ Cấp 2 (Phòng ban).';
+    }
+    let hasSubDepts = true;
+    if (cleanDeptId) {
+      const subCnt = await client.query(
+        `SELECT COUNT(*)::int AS cnt FROM sub_departments WHERE department_id = $1`,
+        [cleanDeptId]
+      );
+      hasSubDepts = (subCnt.rows[0]?.cnt || 0) > 0;
+    }
+    if (hasSubDepts && !cleanSubId && !cleanSubName) {
+      return 'Vui lòng chọn đầy đủ Cấp 3 (Phòng ban con / Bộ phận con).';
+    }
+  }
+  return null;
+}
+
 // =============================================================================
 // TIỆN ÍCH NGÀY THÁNG, LOG & LƯU FILE AN TOÀN
 // =============================================================================
@@ -173,24 +236,40 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
 
   // Lấy dữ liệu hiện tại của nhân viên để bảo toàn thông tin khi một phần không thay đổi
   const empRes = await client.query(
-    `SELECT id, msnv, full_name, department, don_vi, khoi, phong_ban_con, chuc_vu, cong_viec,
-            division_id, department_id, sub_department_id
+    `SELECT id, msnv, full_name, department, don_vi, khoi, ky_hieu_pb, phong_ban, phong_ban_con, bo_phan,
+            chuc_vu, cong_viec, division_id, department_id, sub_department_id
      FROM employees WHERE id = $1`,
     [empId]
   );
   if (empRes.rowCount === 0) return;
   const emp = empRes.rows[0];
 
-  const currentPos = decisionRow.previous_position || emp.cong_viec || emp.chuc_vu || '';
-  const currentDept = decisionRow.previous_department || emp.department || '';
+  const currentPos = decisionRow.previous_position || emp.chuc_vu || emp.cong_viec || '';
+  const currentJob = decisionRow.previous_job_title || emp.cong_viec || emp.chuc_vu || '';
+  const currentDiv = decisionRow.previous_division_name || emp.khoi || '';
+  const currentDept = decisionRow.previous_department || emp.phong_ban || emp.department || '';
+  const currentSubDept = decisionRow.previous_sub_department || emp.phong_ban_con || emp.bo_phan || emp.department || '';
   const currentBranch = decisionRow.previous_branch || emp.don_vi || '';
 
   if (type === 'bo_nhiem' || type === 'thuyen_chuyen' || type === 'dieu_dong') {
     const nextPos = (decisionRow.position_title || '').trim() || currentPos;
+    const nextJob = (decisionRow.job_title || '').trim() || currentJob || nextPos;
     const nextDept = (decisionRow.department_name || '').trim() || currentDept;
     const nextBranch = (decisionRow.new_branch || '').trim() || currentBranch;
-    const nextDivName = (decisionRow.division_name || '').trim() || emp.khoi || '';
-    const nextSubDeptName = (decisionRow.new_sub_department || decisionRow.sub_department_name || '').trim();
+    const nextDivName = (decisionRow.division_name || '').trim() || currentDiv;
+    const nextSubDeptName = (decisionRow.new_sub_department || decisionRow.sub_department_name || '').trim() || currentSubDept;
+
+    let nextDeptCode = '';
+    if (decisionRow.department_id) {
+      const dCodeRes = await client.query(`SELECT code FROM departments WHERE id = $1 LIMIT 1`, [decisionRow.department_id]);
+      nextDeptCode = dCodeRes.rows[0]?.code || '';
+    } else if (nextDept) {
+      const dCodeRes = await client.query(
+        `SELECT code FROM departments WHERE LOWER(TRIM(name)) = LOWER(TRIM($1)) LIMIT 1`,
+        [nextDept]
+      );
+      nextDeptCode = dCodeRes.rows[0]?.code || '';
+    }
 
     // 1. Kết thúc bản ghi lịch sử hiện tại (không làm mất lịch sử cũ)
     await client.query(
@@ -212,7 +291,10 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
            status = 'active',
            movement_type = $2,
            position_title = $3,
+           job_title = $18,
            previous_position = $4,
+           previous_job_title = $19,
+           previous_division_name = $20,
            previous_department = $5,
            previous_branch = $6,
            new_branch = $7,
@@ -250,6 +332,9 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
         decisionRow.end_date || null,
         decisionRow.dispatch_end_date || null,
         decisionRow.duration_text || '',
+        nextJob,
+        currentJob,
+        currentDiv,
       ]
     );
 
@@ -257,7 +342,8 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
       await client.query(
         `INSERT INTO employee_position_histories (
            id, employee_id, msnv, full_name, movement_type,
-           position_title, previous_position, previous_department, previous_branch, new_branch,
+           position_title, job_title, previous_position, previous_job_title, previous_division_name,
+           previous_department, previous_branch, new_branch,
            division_name, department_name, sub_department_name,
            appointment_decision_id, appointment_number, decision_number,
            approver_name, reason, decision_status,
@@ -265,7 +351,8 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
            is_current, status, note, owner_id
          ) VALUES (
            $1,$2,$3,$4,$5,
-           $6,$7,$8,$9,$10,
+           $6,$24,$7,$25,$26,
+           $8,$9,$10,
            $11,$12,$13,
            $14,$15,$15,
            $16,$17,'executed',
@@ -296,32 +383,39 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
           decisionRow.duration_text || '',
           decisionRow.notes || '',
           decisionRow.owner_id || WORKSPACE_ID,
+          nextJob,
+          currentJob,
+          currentDiv,
         ]
       );
     }
 
-    // 3. Tự động cập nhật hồ sơ nhân viên (chức vụ, công việc, phòng ban, chi nhánh)
+    // 3. Tự động cập nhật hồ sơ nhân viên (chức vụ, công việc, 3 cấp đơn vị, chi nhánh)
     await client.query(
       `UPDATE employees
        SET chuc_vu = $2,
-           cong_viec = $2,
-           don_vi = CASE WHEN $3 <> '' THEN $3 ELSE don_vi END,
-           department = CASE WHEN $4 <> '' THEN $4 ELSE department END,
-           phong_ban = CASE WHEN $4 <> '' THEN $4 ELSE phong_ban END,
+           cong_viec = $3,
+           don_vi = CASE WHEN $4 <> '' THEN $4 ELSE don_vi END,
            khoi = CASE WHEN $5 <> '' THEN $5 ELSE khoi END,
-           phong_ban_con = CASE WHEN $6 <> '' THEN $6 ELSE phong_ban_con END,
-           division_id = CASE WHEN $7 <> '' THEN $7 ELSE division_id END,
-           department_id = CASE WHEN $8 <> '' THEN $8 ELSE department_id END,
-           sub_department_id = CASE WHEN $9 <> '' THEN $9 ELSE sub_department_id END,
+           phong_ban = CASE WHEN $6 <> '' THEN $6 ELSE phong_ban END,
+           ky_hieu_pb = CASE WHEN $7 <> '' THEN $7 ELSE ky_hieu_pb END,
+           phong_ban_con = CASE WHEN $8 <> '' THEN $8 ELSE phong_ban_con END,
+           bo_phan = CASE WHEN $8 <> '' THEN $8 ELSE bo_phan END,
+           department = CASE WHEN $8 <> '' THEN $8 WHEN $6 <> '' THEN $6 ELSE department END,
+           division_id = CASE WHEN $9 <> '' THEN $9 ELSE division_id END,
+           department_id = CASE WHEN $10 <> '' THEN $10 ELSE department_id END,
+           sub_department_id = CASE WHEN $11 <> '' THEN $11 ELSE sub_department_id END,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = $1`,
       [
         empId,
         nextPos,
+        nextJob,
         (decisionRow.new_branch || '').trim(),
-        (decisionRow.department_name || '').trim(),
         (decisionRow.division_name || '').trim(),
-        nextSubDeptName,
+        (decisionRow.department_name || '').trim(),
+        nextDeptCode,
+        (decisionRow.new_sub_department || decisionRow.sub_department_name || '').trim(),
         decisionRow.division_id || '',
         decisionRow.department_id || '',
         decisionRow.sub_department_id || '',
@@ -329,6 +423,7 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
     );
   } else if (type === 'mien_nhiem') {
     const dismissedPos = (decisionRow.position_title || '').trim() || currentPos;
+    const nextJobAfterDismiss = (decisionRow.job_title || '').trim();
     const activeHist = await client.query(
       `SELECT id
        FROM employee_position_histories
@@ -356,14 +451,16 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
     await client.query(
       `INSERT INTO employee_position_histories (
          id, employee_id, msnv, full_name, movement_type,
-         position_title, previous_position, previous_department, previous_branch, new_branch,
+         position_title, job_title, previous_position, previous_job_title, previous_division_name,
+         previous_department, previous_branch, new_branch,
          division_name, department_name, sub_department_name,
          dismissal_decision_id, dismissal_number, decision_number,
          approver_name, reason, decision_status,
          start_date, end_date, is_current, status, note, owner_id
        ) VALUES (
          $1,$2,$3,$4,'mien_nhiem',
-         $5,$6,$7,$8,$8,
+         $5,$19,$6,$20,$21,
+         $7,$8,$8,
          $9,$10,$11,
          $12,$13,$13,
          $14,$15,'executed',
@@ -380,7 +477,7 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
         currentBranch,
         decisionRow.division_name || emp.khoi || '',
         decisionRow.department_name || currentDept,
-        decisionRow.sub_department_name || '',
+        decisionRow.sub_department_name || currentSubDept,
         decisionRow.id,
         decisionRow.decision_number || '',
         decisionRow.approver_name || decisionRow.signer_name || '',
@@ -388,6 +485,9 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
         effDate,
         decisionRow.notes || '',
         decisionRow.owner_id || WORKSPACE_ID,
+        nextJobAfterDismiss,
+        currentJob,
+        currentDiv,
       ]
     );
 
@@ -395,10 +495,10 @@ async function applyMovementToEmployee(client, decisionRow, actorRole = 'system'
     await client.query(
       `UPDATE employees
        SET chuc_vu = '',
-           cong_viec = '',
+           cong_viec = $2,
            updated_at = CURRENT_TIMESTAMP
        WHERE id = $1`,
-      [empId]
+      [empId, nextJobAfterDismiss]
     );
   }
 
@@ -472,6 +572,7 @@ function mapDecisionRow(r) {
     msnv: r.msnv,
     fullName: r.full_name,
     positionTitle: r.position_title || '',
+    jobTitle: r.job_title || '',
     divisionId: r.division_id || '',
     divisionName: r.division_name || '',
     departmentId: r.department_id || '',
@@ -479,6 +580,8 @@ function mapDecisionRow(r) {
     subDepartmentId: r.sub_department_id || '',
     subDepartmentName: r.sub_department_name || '',
     previousPosition: r.previous_position || '',
+    previousJobTitle: r.previous_job_title || '',
+    previousDivisionName: r.previous_division_name || '',
     previousDepartment: r.previous_department || '',
     previousBranch: r.previous_branch || '',
     newBranch: r.new_branch || '',
@@ -521,7 +624,10 @@ function mapPositionHistoryRow(r) {
     fullName: r.full_name,
     movementType: r.movement_type || 'bo_nhiem',
     positionTitle: r.position_title || '',
+    jobTitle: r.job_title || '',
     previousPosition: r.previous_position || '',
+    previousJobTitle: r.previous_job_title || '',
+    previousDivisionName: r.previous_division_name || '',
     previousDepartment: r.previous_department || '',
     previousBranch: r.previous_branch || '',
     newBranch: r.new_branch || '',
@@ -567,7 +673,7 @@ router.get('/appointments', requirePermission('appointment.view'), async (req, r
     if (search && String(search).trim()) {
       params.push(`%${String(search).trim()}%`);
       conditions.push(
-        `(d.full_name ILIKE $${params.length} OR d.msnv ILIKE $${params.length} OR d.decision_number ILIKE $${params.length} OR d.position_title ILIKE $${params.length})`
+        `(d.full_name ILIKE $${params.length} OR d.msnv ILIKE $${params.length} OR d.decision_number ILIKE $${params.length} OR d.position_title ILIKE $${params.length} OR d.job_title ILIKE $${params.length})`
       );
     }
     if (position && String(position).trim()) {
@@ -654,7 +760,7 @@ router.get('/appointments/position-histories', requirePermission('appointment.vi
     if (search && String(search).trim()) {
       params.push(`%${String(search).trim()}%`);
       conditions.push(
-        `(h.full_name ILIKE $${params.length} OR h.msnv ILIKE $${params.length} OR h.position_title ILIKE $${params.length} OR h.department_name ILIKE $${params.length} OR h.new_branch ILIKE $${params.length})`
+        `(h.full_name ILIKE $${params.length} OR h.msnv ILIKE $${params.length} OR h.position_title ILIKE $${params.length} OR h.job_title ILIKE $${params.length} OR h.department_name ILIKE $${params.length} OR h.sub_department_name ILIKE $${params.length} OR h.new_branch ILIKE $${params.length})`
       );
     }
 
@@ -662,7 +768,10 @@ router.get('/appointments/position-histories', requirePermission('appointment.vi
     const result = await pool.query(
       `SELECT h.*,
               COALESCE(NULLIF(h.movement_type, ''), ad.decision_type, md.decision_type, 'bo_nhiem') AS movement_type,
+              COALESCE(NULLIF(h.job_title, ''), ad.job_title, md.job_title, '') AS job_title,
               COALESCE(NULLIF(h.previous_position, ''), ad.previous_position, md.previous_position, '') AS previous_position,
+              COALESCE(NULLIF(h.previous_job_title, ''), ad.previous_job_title, md.previous_job_title, '') AS previous_job_title,
+              COALESCE(NULLIF(h.previous_division_name, ''), ad.previous_division_name, md.previous_division_name, '') AS previous_division_name,
               COALESCE(NULLIF(h.previous_department, ''), ad.previous_department, md.previous_department, '') AS previous_department,
               COALESCE(NULLIF(h.previous_branch, ''), ad.previous_branch, md.previous_branch, '') AS previous_branch,
               COALESCE(NULLIF(h.new_branch, ''), ad.new_branch, md.new_branch, '') AS new_branch,
@@ -702,7 +811,10 @@ router.get('/appointments/by-employee/:employeeId', requirePermission(['appointm
       pool.query(
         `SELECT h.*,
                 COALESCE(NULLIF(h.movement_type, ''), ad.decision_type, md.decision_type, 'bo_nhiem') AS movement_type,
+                COALESCE(NULLIF(h.job_title, ''), ad.job_title, md.job_title, '') AS job_title,
                 COALESCE(NULLIF(h.previous_position, ''), ad.previous_position, md.previous_position, '') AS previous_position,
+                COALESCE(NULLIF(h.previous_job_title, ''), ad.previous_job_title, md.previous_job_title, '') AS previous_job_title,
+                COALESCE(NULLIF(h.previous_division_name, ''), ad.previous_division_name, md.previous_division_name, '') AS previous_division_name,
                 COALESCE(NULLIF(h.previous_department, ''), ad.previous_department, md.previous_department, '') AS previous_department,
                 COALESCE(NULLIF(h.previous_branch, ''), ad.previous_branch, md.previous_branch, '') AS previous_branch,
                 COALESCE(NULLIF(h.new_branch, ''), ad.new_branch, md.new_branch, '') AS new_branch,
@@ -817,6 +929,7 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
       decisionType,
       employeeId,
       positionTitle = '',
+      jobTitle = '',
       divisionId = '',
       divisionName = '',
       departmentId = '',
@@ -846,11 +959,22 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
     if (!employeeId) {
       return res.status(400).json({ success: false, error: 'Vui lòng chọn nhân viên.' });
     }
-    if (decisionType === 'bo_nhiem' && !String(positionTitle).trim()) {
-      return res.status(400).json({ success: false, error: 'Vui lòng nhập chức vụ được bổ nhiệm.' });
+    const validationErr = await validateMovementOrgAndPosition(client, {
+      decisionType,
+      positionTitle,
+      jobTitle,
+      divisionId,
+      divisionName,
+      departmentId,
+      departmentName,
+      subDepartmentId,
+      subDepartmentName,
+    });
+    if (validationErr) {
+      return res.status(400).json({ success: false, error: validationErr });
     }
-    if (decisionType === 'mien_nhiem' && (!String(positionTitle).trim() || !String(reason).trim())) {
-      return res.status(400).json({ success: false, error: 'Vui lòng nhập chức vụ bị miễn nhiệm và lý do miễn nhiệm.' });
+    if (decisionType === 'mien_nhiem' && !String(reason).trim()) {
+      return res.status(400).json({ success: false, error: 'Vui lòng nhập lý do miễn nhiệm.' });
     }
     if (decisionType === 'dieu_dong' && !String(reason).trim()) {
       return res.status(400).json({
@@ -901,7 +1025,7 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
     }
 
     const empRes = await client.query(
-      `SELECT id, msnv, full_name, department, don_vi, phong_ban_con, chuc_vu, cong_viec
+      `SELECT id, msnv, full_name, department, don_vi, khoi, phong_ban, phong_ban_con, bo_phan, chuc_vu, cong_viec
        FROM employees WHERE id = $1`,
       [employeeId]
     );
@@ -933,16 +1057,24 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
       }
     }
 
-    const prevPos = emp.cong_viec || emp.chuc_vu || '';
-    const prevDept = emp.department || '';
+    const prevPos = emp.chuc_vu || emp.cong_viec || '';
+    const prevJob = emp.cong_viec || emp.chuc_vu || '';
+    const prevDiv = emp.khoi || '';
+    const prevDept = emp.phong_ban || emp.department || '';
     const prevBranch = emp.don_vi || '';
-    const prevSubDept = emp.phong_ban_con || '';
+    const prevSubDept = emp.phong_ban_con || emp.bo_phan || emp.department || '';
 
+    const finalDivName = String(divisionName || prevDiv || '').trim();
     const finalDeptName = String(departmentName || prevDept || '').trim();
+    const finalSubDeptName = String(subDepartmentName || (departmentId ? '' : prevSubDept) || '').trim();
     const finalPosTitle =
       decisionType === 'thuyen_chuyen' || decisionType === 'dieu_dong'
         ? String(positionTitle || prevPos || '').trim()
         : String(positionTitle || '').trim();
+    const finalJobTitle =
+      decisionType === 'mien_nhiem'
+        ? String(jobTitle || '').trim()
+        : String(jobTitle || prevJob || finalPosTitle).trim();
     const finalApprover = String(approverName || signerName || '').trim();
     const userRole = getUserRole(req);
     const newId = `mov_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -950,9 +1082,9 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
     const insertRes = await client.query(
       `INSERT INTO appointment_decisions (
          id, decision_type, employee_id, msnv, full_name,
-         position_title, division_id, division_name, department_id, department_name,
+         position_title, job_title, division_id, division_name, department_id, department_name,
          sub_department_id, sub_department_name,
-         previous_position, previous_department, previous_branch, new_branch,
+         previous_position, previous_job_title, previous_division_name, previous_department, previous_branch, new_branch,
          previous_sub_department, new_sub_department,
          decision_number, sign_date, effective_date, end_date, dispatch_end_date, duration_text,
          signer_name, approver_name, approved_by, approved_at,
@@ -961,9 +1093,9 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
          status, applied_to_employee, created_by, updated_by, owner_id
        ) VALUES (
          $1,$2,$3,$4,$5,
-         $6,$7,$8,$9,$10,
+         $6,$38,$7,$8,$9,$10,
          $11,$12,
-         $13,$14,$15,$16,
+         $13,$39,$40,$14,$15,$16,
          $17,$18,
          $19,$20::date,$21::date,$22::date,$23::date,$24,
          $25,$26,$27,$28,
@@ -980,17 +1112,17 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
         emp.full_name || '',
         finalPosTitle,
         divisionId,
-        divisionName,
+        finalDivName,
         departmentId,
         finalDeptName,
         subDepartmentId,
-        subDepartmentName,
+        finalSubDeptName,
         prevPos,
         prevDept,
         prevBranch,
         String(newBranch || '').trim(),
         prevSubDept,
-        subDepartmentName,
+        finalSubDeptName,
         cleanDecisionNumber,
         isoSignDate,
         isoEffectiveDate,
@@ -1010,6 +1142,9 @@ router.post('/appointments', requireCreateEditPermission, async (req, res) => {
         targetStatus,
         userRole,
         WORKSPACE_ID,
+        finalJobTitle,
+        prevJob,
+        prevDiv,
       ]
     );
 
@@ -1068,6 +1203,7 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
     const { id } = req.params;
     const {
       positionTitle = '',
+      jobTitle = '',
       divisionId = '',
       divisionName = '',
       departmentId = '',
@@ -1099,6 +1235,21 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
 
     if (existing.status === 'cancelled') {
       return res.status(400).json({ success: false, error: 'Không thể chỉnh sửa quyết định đã hủy.' });
+    }
+
+    const validationErr = await validateMovementOrgAndPosition(client, {
+      decisionType: existing.decision_type,
+      positionTitle: positionTitle || existing.position_title,
+      jobTitle: jobTitle || existing.job_title,
+      divisionId: divisionId || existing.division_id,
+      divisionName: divisionName || existing.division_name,
+      departmentId: departmentId || existing.department_id,
+      departmentName: departmentName || existing.department_name,
+      subDepartmentId: subDepartmentId || existing.sub_department_id,
+      subDepartmentName: subDepartmentName || existing.sub_department_name,
+    });
+    if (validationErr) {
+      return res.status(400).json({ success: false, error: validationErr });
     }
 
     const isoSignDate = normalizeIsoDate(signDate);
@@ -1167,6 +1318,7 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
     const updatedRes = await client.query(
       `UPDATE appointment_decisions
        SET position_title = $2,
+           job_title = $24,
            division_id = $3,
            division_name = $4,
            department_id = $5,
@@ -1217,6 +1369,7 @@ router.put('/appointments/:id', requireCreateEditPermission, async (req, res) =>
         nextAttachMime,
         nextAttachSize,
         userRole,
+        String(jobTitle || existing.job_title || '').trim(),
       ]
     );
 
@@ -1445,22 +1598,39 @@ router.delete('/appointments/:id', requireDeletePermission, async (req, res) => 
       if (dec.decision_type === 'mien_nhiem') {
         await client.query(
           `UPDATE employees
-           SET chuc_vu = $2, cong_viec = $2, updated_at = CURRENT_TIMESTAMP
+           SET chuc_vu = $2,
+               cong_viec = $3,
+               updated_at = CURRENT_TIMESTAMP
            WHERE id = $1`,
-          [dec.employee_id, dec.previous_position || dec.position_title || '']
+          [
+            dec.employee_id,
+            dec.previous_position || dec.position_title || '',
+            dec.previous_job_title || dec.previous_position || dec.position_title || '',
+          ]
         );
         await client.query(`DELETE FROM employee_position_histories WHERE dismissal_decision_id = $1 AND movement_type = 'mien_nhiem'`, [id]);
       } else {
         await client.query(
           `UPDATE employees
            SET chuc_vu = $2,
-               cong_viec = $2,
-               department = CASE WHEN $3 <> '' THEN $3 ELSE department END,
-               phong_ban = CASE WHEN $3 <> '' THEN $3 ELSE phong_ban END,
-               don_vi = CASE WHEN $4 <> '' THEN $4 ELSE don_vi END,
+               cong_viec = $3,
+               khoi = CASE WHEN $4 <> '' THEN $4 ELSE khoi END,
+               phong_ban = CASE WHEN $5 <> '' THEN $5 ELSE phong_ban END,
+               phong_ban_con = CASE WHEN $6 <> '' THEN $6 ELSE phong_ban_con END,
+               bo_phan = CASE WHEN $6 <> '' THEN $6 ELSE bo_phan END,
+               department = CASE WHEN $6 <> '' THEN $6 WHEN $5 <> '' THEN $5 ELSE department END,
+               don_vi = CASE WHEN $7 <> '' THEN $7 ELSE don_vi END,
                updated_at = CURRENT_TIMESTAMP
            WHERE id = $1`,
-          [dec.employee_id, dec.previous_position || '', dec.previous_department || '', dec.previous_branch || '']
+          [
+            dec.employee_id,
+            dec.previous_position || '',
+            dec.previous_job_title || dec.previous_position || '',
+            dec.previous_division_name || '',
+            dec.previous_department || '',
+            dec.previous_sub_department || '',
+            dec.previous_branch || '',
+          ]
         );
         await client.query(`DELETE FROM employee_position_histories WHERE appointment_decision_id = $1`, [id]);
       }

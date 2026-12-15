@@ -27,14 +27,16 @@ import {
   UniformItem,
   UniformSize,
 } from '../../uniformTypes';
-import { Department, Employee, SubDepartment } from '../../types';
+import { AppSettings, Department, Employee, SubDepartment } from '../../types';
 import { useNoticeModal } from './useNoticeModal';
 import { PaginationBar } from './PaginationBar';
+import { UniformSignOffPrintModal } from './UniformSignOffPrintModal';
 
 interface UniformCampaignsViewProps {
   employees: Employee[];
   departments: Department[];
   subDepartments?: SubDepartment[];
+  companySettings?: AppSettings | null;
 }
 
 const CAMPAIGN_TYPE_LABELS: Record<string, string> = {
@@ -77,8 +79,13 @@ export const UniformCampaignsView: React.FC<UniformCampaignsViewProps> = ({
   employees,
   departments,
   subDepartments = [],
+  companySettings = null,
 }) => {
   const { showAlert, showConfirm, NoticeModal } = useNoticeModal();
+  const [printPreviewState, setPrintPreviewState] = useState<{
+    isOpen: boolean;
+    singleAlloc: UniformAllocation | null;
+  }>({ isOpen: false, singleAlloc: null });
   const [campaigns, setCampaigns] = useState<UniformCampaign[]>([]);
   const [items, setItems] = useState<UniformItem[]>([]);
   const [sizes, setSizes] = useState<UniformSize[]>([]);
@@ -792,73 +799,10 @@ export const UniformCampaignsView: React.FC<UniformCampaignsViewProps> = ({
 
   const handlePrintSignOffSheet = (singleAlloc?: UniformAllocation) => {
     if (!detailCampaign) return;
-    const rowsToPrint = singleAlloc ? [singleAlloc] : filteredAllocations;
-    const html = `
-      <html>
-        <head>
-          <title>${singleAlloc ? 'Phiếu cấp phát đồng phục' : 'Danh sách ký nhận đồng phục'} - ${detailCampaign.code}</title>
-          <style>
-            body { font-family: Arial, sans-serif; padding: 20px; font-size: 12px; color: #111; }
-            h2 { text-align: center; margin-bottom: 4px; text-transform: uppercase; }
-            .sub { text-align: center; margin-bottom: 16px; color: #444; }
-            table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-            th, td { border: 1px solid #333; padding: 6px 8px; text-align: left; }
-            th { background: #f3f4f6; }
-            .num { text-align: center; }
-            .sign { margin-top: 30px; display: flex; justify-content: space-between; }
-            .sign div { text-align: center; width: 30%; }
-          </style>
-        </head>
-        <body>
-          <h2>${singleAlloc ? 'PHIẾU CẤP PHÁT ĐỒNG PHỤC CÁ NHÂN' : 'DANH SÁCH KÝ NHẬN CẤP PHÁT ĐỒNG PHỤC'}</h2>
-          <div class="sub">Đợt: <strong>${detailCampaign.code} - ${detailCampaign.name}</strong> | Ngày in: ${new Date().toLocaleDateString('vi-VN')}</div>
-          <table>
-            <thead>
-              <tr>
-                <th class="num">STT</th>
-                <th>MSNV</th>
-                <th>Họ tên</th>
-                <th>Phòng ban</th>
-                <th>Loại đồng phục</th>
-                <th class="num">Size</th>
-                <th class="num">Dự kiến</th>
-                <th class="num">Đã cấp</th>
-                <th>Ký nhận</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${rowsToPrint
-                .map(
-                  (a, idx) => `
-                <tr>
-                  <td class="num">${idx + 1}</td>
-                  <td>${a.msnv}</td>
-                  <td>${a.fullName}</td>
-                  <td>${a.department}</td>
-                  <td>${a.itemName}</td>
-                  <td class="num">${a.sizeName || '—'}</td>
-                  <td class="num">${a.plannedQty} ${a.unit}</td>
-                  <td class="num">${a.issuedQty} ${a.unit}</td>
-                  <td style="width: 110px;"></td>
-                </tr>`
-                )
-                .join('')}
-            </tbody>
-          </table>
-          <div class="sign">
-            <div><strong>Người lập biểu</strong><br/><br/><br/>(Ký, ghi rõ họ tên)</div>
-            <div><strong>Phụ trách cấp phát</strong><br/><br/><br/>(Ký, ghi rõ họ tên)</div>
-            <div><strong>${singleAlloc ? 'Người nhận đồng phục' : 'Xác nhận HCNS'}</strong><br/><br/><br/>(Ký, ghi rõ họ tên)</div>
-          </div>
-          <script>window.print();</script>
-        </body>
-      </html>
-    `;
-    const w = window.open('', '_blank', 'width=960,height=700');
-    if (w) {
-      w.document.write(html);
-      w.document.close();
-    }
+    setPrintPreviewState({
+      isOpen: true,
+      singleAlloc: singleAlloc || null,
+    });
   };
 
   // ========================================================================
@@ -1777,6 +1721,19 @@ export const UniformCampaignsView: React.FC<UniformCampaignsViewProps> = ({
               </form>
             </div>
           </div>
+        )}
+        {printPreviewState.isOpen && (
+          <UniformSignOffPrintModal
+            isOpen={printPreviewState.isOpen}
+            onClose={() => setPrintPreviewState({ isOpen: false, singleAlloc: null })}
+            campaign={detailCampaign}
+            allocations={filteredAllocations}
+            singleAlloc={printPreviewState.singleAlloc}
+            companySettings={companySettings}
+            campaignTypeLabel={
+              CAMPAIGN_TYPE_LABELS[detailCampaign.campaignType] || detailCampaign.campaignType
+            }
+          />
         )}
         {NoticeModal}
       </div>

@@ -1,8 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged } from 'firebase/auth';
 import { AuthUser } from '../rbacTypes';
 import { rbacApi } from '../rbacApi';
+import { auth, logOut, signInWithGoogle } from '../lib/firebase';
 import {
-  getStoredAuthToken,
   installFetchInterceptor,
   setOnUnauthorized,
   setStoredAuthToken,
@@ -17,6 +18,7 @@ interface AuthContextValue {
   authNotice: string;
   isSuperAdmin: boolean;
   login: (username: string, password: string, rememberMe?: boolean) => Promise<void>;
+  loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   refreshMe: () => Promise<void>;
   hasPermission: (permOrArray: string | string[], mode?: 'any' | 'all') => boolean;
@@ -41,12 +43,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [handleUnauthorized]);
 
   const refreshMe = useCallback(async () => {
-    const token = getStoredAuthToken();
-    if (!token) {
-      setUser(null);
-      setIsLoading(false);
+    await auth.authStateReady();
+    if (auth.currentUser) {
+      try {
+        const synced = await rbacApi.syncFirebaseUser();
+        setUser(synced);
+      } catch {
+        setUser(null);
+      } finally {
+        setIsLoading(false);
+      }
       return;
     }
+
     try {
       const me = await rbacApi.getMe();
       setUser(me);
@@ -59,7 +68,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   useEffect(() => {
-    void refreshMe();
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (fbUser) {
+        try {
+          const synced = await rbacApi.syncFirebaseUser();
+          setUser(synced);
+        } catch {
+          setUser(null);
+        } finally {
+          setIsLoading(false);
+        }
+      } else {
+        void refreshMe();
+      }
+    });
+    return () => unsubscribe();
   }, [refreshMe]);
 
   const login = useCallback(async (username: string, password: string, rememberMe = false) => {
@@ -69,15 +92,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(res.user);
   }, []);
 
+  const loginWithGoogle = useCallback(async () => {
+    await signInWithGoogle();
+    const synced = await rbacApi.syncFirebaseUser();
+    setAuthNotice('');
+    setUser(synced);
+  }, []);
+
   const logout = useCallback(async () => {
     try {
       await rbacApi.logout();
     } catch {
       // ignore network error on logout
-    } finally {
-      setStoredAuthToken('');
-      setUser(null);
     }
+    try {
+      await logOut();
+    } catch {
+      // ignore firebase signOut error
+    }
+    setStoredAuthToken('');
+    setUser(null);
   }, []);
 
   const permissionsSet = useMemo(() => new Set(user?.permissions || []), [user]);
@@ -112,13 +146,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       authNotice,
       isSuperAdmin: Boolean(user?.isSuperAdmin),
       login,
+      loginWithGoogle,
       logout,
       refreshMe,
       hasPermission,
       canAccessMenu,
       clearAuthNotice: () => setAuthNotice(''),
     }),
-    [user, isLoading, authNotice, login, logout, refreshMe, hasPermission, canAccessMenu]
+    [user, isLoading, authNotice, login, loginWithGoogle, logout, refreshMe, hasPermission, canAccessMenu]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

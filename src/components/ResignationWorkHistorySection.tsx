@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { apiFetch } from '../auth/fetchInterceptor';
 import {
   Search,
   Filter,
@@ -45,7 +46,7 @@ export const ResignationWorkHistorySection: React.FC<ResignationWorkHistorySecti
       if (keyword) params.append('keyword', keyword.trim());
       if (resignationType) params.append('resignationType', resignationType);
 
-      const res = await fetch(`/api/work-history/report?${params.toString()}`);
+      const res = await apiFetch(`/api/work-history/report?${params.toString()}`);
       const json = await res.json();
       setDataList(json.data || []);
     } catch (error) {

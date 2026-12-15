@@ -260,21 +260,8 @@ CREATE INDEX IF NOT EXISTS idx_templates_owner ON card_templates(owner_id);
 CREATE INDEX IF NOT EXISTS idx_import_logs_owner ON import_logs(owner_id);
 CREATE INDEX IF NOT EXISTS idx_print_logs_owner ON print_logs(owner_id);
 
--- DỮ LIỆU MẪU BAN ĐẦU (SEED DATA)
--- 1. Phòng ban mặc định
-INSERT INTO departments (id, name, owner_id)
-VALUES
-    ('dept_1', 'BGĐ', 'workspace_vietsun_dong_nai_v1'),
-    ('dept_2', 'BP. Bảo trì vận hành', 'workspace_vietsun_dong_nai_v1'),
-    ('dept_3', 'BP. Hành chính - Nhân sự', 'workspace_vietsun_dong_nai_v1'),
-    ('dept_4', 'BP. Kế toán - Tài chính', 'workspace_vietsun_dong_nai_v1'),
-    ('dept_5', 'BP. Sản xuất - Kỹ thuật', 'workspace_vietsun_dong_nai_v1'),
-    ('dept_6', 'BP. Kho vận - Logistics', 'workspace_vietsun_dong_nai_v1'),
-    ('dept_7', 'BP. Kiểm soát chất lượng (QC)', 'workspace_vietsun_dong_nai_v1'),
-    ('dept_8', 'BP. Kinh doanh - Xuất nhập khẩu', 'workspace_vietsun_dong_nai_v1')
-ON CONFLICT (name) DO NOTHING;
-
--- 2. Mẫu thẻ mặc định (Chuẩn VIETSUN Đồng Nai, Corporate Xanh, Đứng CR80)
+-- CẤU HÌNH HỆ THỐNG MẶC ĐỊNH
+-- 1. Mẫu thẻ mặc định (Chuẩn VIETSUN Đồng Nai, Corporate Xanh, Đứng CR80)
 INSERT INTO card_templates (
     id, name, layout_style, orientation, primary_color, secondary_color, background_color, text_color, border_color,
     font_family, company_branch, company_name_line1, company_name_line2, company_tagline, logo_text, logo_url,
@@ -332,16 +319,3 @@ VALUES (
     'workspace_vietsun_dong_nai_v1'
 )
 ON CONFLICT (id) DO NOTHING;
-
--- 4. Nhân viên mẫu VietSun Đồng Nai
-INSERT INTO employees (id, msnv, full_name, department, join_date, photo_url, print_count, last_printed_at, owner_id)
-VALUES
-    ('emp_90993', '90993', 'TRƯƠNG MINH HIẾU', 'BP. Bảo trì vận hành', '02/10/2025', '', 1, '02/10/2025', 'workspace_vietsun_dong_nai_v1'),
-    ('emp_90994', '90994', 'NGUYỄN VĂN HOÀNG', 'BP. Bảo trì vận hành', '05/10/2026', '', 1, '05/10/2026', 'workspace_vietsun_dong_nai_v1'),
-    ('emp_90995', '90995', 'TRẦN THỊ MINH TÂM', 'BP. Kế toán - Tài chính', '12/09/2026', '', 1, '12/09/2026', 'workspace_vietsun_dong_nai_v1'),
-    ('emp_90996', '90996', 'LÊ QUỐC KHÁNH', 'BP. Sản xuất - Kỹ thuật', '15/08/2026', '', 1, '15/08/2026', 'workspace_vietsun_dong_nai_v1'),
-    ('emp_90997', '90997', 'PHẠM THỊ THU HÀ', 'BP. Hành chính - Nhân sự', '01/06/2026', '', 1, '01/06/2026', 'workspace_vietsun_dong_nai_v1'),
-    ('emp_90998', '90998', 'ĐỖ ĐỨC THẮNG', 'BP. Kho vận - Logistics', '20/10/2026', '', 1, '20/10/2026', 'workspace_vietsun_dong_nai_v1'),
-    ('emp_90999', '90999', 'VŨ HOÀNG NAM', 'BP. Kiểm soát chất lượng (QC)', '25/10/2026', '', 1, '25/10/2026', 'workspace_vietsun_dong_nai_v1'),
-    ('emp_91000', '91000', 'HOÀNG THỊ NGỌC ANH', 'BP. Kinh doanh - Xuất nhập khẩu', '01/11/2026', '', 1, '01/11/2026', 'workspace_vietsun_dong_nai_v1')
-ON CONFLICT (msnv) DO NOTHING;

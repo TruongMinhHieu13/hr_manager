@@ -239,22 +239,39 @@ export const AppointmentManagementView: React.FC<AppointmentManagementViewProps>
   };
 
   const handleExportExcel = () => {
-    const rows = decisions.map((d, idx) => ({
-      STT: idx + 1,
-      'Mã nhân viên': d.msnv,
-      'Họ và tên': d.fullName,
-      'Loại biến động': MOVEMENT_BADGE[d.decisionType]?.label || d.decisionType,
-      'Chi nhánh trước': d.previousBranch || '',
-      'Phòng ban/vị trí trước': `${d.previousDepartment || '—'} / ${d.previousPosition || '—'}`,
-      'Chi nhánh sau': d.newBranch || d.previousBranch || '',
-      'Phòng ban/vị trí sau': `${d.departmentName || '—'} / ${d.decisionType === 'mien_nhiem' ? 'Miễn nhiệm' : d.positionTitle || '—'}`,
-      'Số quyết định': d.decisionNumber || '',
-      'Ngày quyết định': formatVnDate(d.signDate),
-      'Ngày hiệu lực': formatVnDate(d.effectiveDate),
-      'Người phê duyệt': d.approverName || d.signerName || '',
-      'Trạng thái': d.status,
-      'Lý do': d.reason || '',
-    }));
+    const rows = decisions.map((d, idx) => {
+      const prevOrg = [d.previousDivisionName, d.previousDepartment, d.previousSubDepartment]
+        .filter(Boolean)
+        .join(' → ');
+      const nextOrg = [
+        d.divisionName || d.previousDivisionName,
+        d.departmentName || d.previousDepartment,
+        d.newSubDepartment || d.subDepartmentName || d.previousSubDepartment,
+      ]
+        .filter(Boolean)
+        .join(' → ');
+
+      return {
+        STT: idx + 1,
+        'Mã nhân viên': d.msnv,
+        'Họ và tên': d.fullName,
+        'Loại biến động': MOVEMENT_BADGE[d.decisionType]?.label || d.decisionType,
+        'Chi nhánh trước': d.previousBranch || '',
+        'Cơ cấu 3 cấp trước': prevOrg || '—',
+        'Chức vụ trước': d.previousPosition || '—',
+        'Công việc trước': d.previousJobTitle || '—',
+        'Chi nhánh sau': d.newBranch || d.previousBranch || '',
+        'Cơ cấu 3 cấp sau': nextOrg || '—',
+        'Chức vụ sau': d.decisionType === 'mien_nhiem' ? 'Miễn nhiệm' : d.positionTitle || '—',
+        'Công việc sau': d.jobTitle || '—',
+        'Số quyết định': d.decisionNumber || '',
+        'Ngày quyết định': formatVnDate(d.signDate),
+        'Ngày hiệu lực': formatVnDate(d.effectiveDate),
+        'Người phê duyệt': d.approverName || d.signerName || '',
+        'Trạng thái': d.status,
+        'Lý do': d.reason || '',
+      };
+    });
 
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
@@ -266,20 +283,30 @@ export const AppointmentManagementView: React.FC<AppointmentManagementViewProps>
     const win = window.open('', '_blank', 'width=1100,height=800');
     if (!win) return;
     const rowsHtml = decisions
-      .map(
-        (d, idx) => `
+      .map((d, idx) => {
+        const prevOrg = [d.previousDivisionName, d.previousDepartment, d.previousSubDepartment]
+          .filter(Boolean)
+          .join(' → ');
+        const nextOrg = [
+          d.divisionName || d.previousDivisionName,
+          d.departmentName || d.previousDepartment,
+          d.newSubDepartment || d.subDepartmentName || d.previousSubDepartment,
+        ]
+          .filter(Boolean)
+          .join(' → ');
+        return `
       <tr>
         <td style="text-align:center;">${idx + 1}</td>
         <td>${d.msnv}</td>
         <td><strong>${d.fullName}</strong></td>
         <td>${MOVEMENT_BADGE[d.decisionType]?.label || d.decisionType}</td>
-        <td>${d.previousDepartment || '—'}<br/><small>${d.previousPosition || '—'}</small></td>
-        <td>${d.departmentName || '—'}${d.newBranch ? ` (${d.newBranch})` : ''}<br/><small>${d.decisionType === 'mien_nhiem' ? 'Miễn nhiệm' : d.positionTitle || '—'}</small></td>
+        <td>${prevOrg || '—'}<br/><small>Chức vụ: ${d.previousPosition || '—'} | Công việc: ${d.previousJobTitle || '—'}</small></td>
+        <td>${nextOrg || '—'}${d.newBranch ? ` (${d.newBranch})` : ''}<br/><small>Chức vụ: ${d.decisionType === 'mien_nhiem' ? 'Miễn nhiệm' : d.positionTitle || '—'} | Công việc: ${d.jobTitle || '—'}</small></td>
         <td>${formatVnDate(d.signDate)}</td>
         <td>${formatVnDate(d.effectiveDate)}</td>
         <td>${d.status}</td>
-      </tr>`
-      )
+      </tr>`;
+      })
       .join('');
 
     win.document.write(`<!DOCTYPE html>
@@ -625,20 +652,31 @@ export const AppointmentManagementView: React.FC<AppointmentManagementViewProps>
                           </span>
                         </td>
                         <td className="py-3 px-3 text-slate-600">
-                          <div className="font-medium text-slate-800">{dec.previousDepartment || '—'}</div>
+                          <div className="font-medium text-slate-800">
+                            {[dec.previousDivisionName, dec.previousDepartment, dec.previousSubDepartment]
+                              .filter(Boolean)
+                              .join(' → ') || '—'}
+                          </div>
                           <div className="text-[11px] text-slate-500">
-                            {dec.previousPosition || '—'}
+                            CV: {dec.previousPosition || '—'}
+                            {dec.previousJobTitle ? ` • Việc: ${dec.previousJobTitle}` : ''}
                             {dec.previousBranch ? ` • ${dec.previousBranch}` : ''}
                           </div>
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-semibold text-slate-900">
-                            {dec.departmentName || dec.previousDepartment || '—'}
+                            {[
+                              dec.divisionName || dec.previousDivisionName,
+                              dec.departmentName || dec.previousDepartment,
+                              dec.newSubDepartment || dec.subDepartmentName || dec.previousSubDepartment,
+                            ]
+                              .filter(Boolean)
+                              .join(' → ') || '—'}
                           </div>
                           <div className="text-[11px] text-blue-700 font-semibold">
                             {dec.decisionType === 'mien_nhiem'
-                              ? 'Đã miễn nhiệm'
-                              : dec.positionTitle || dec.previousPosition || '—'}
+                              ? `Đã miễn nhiệm${dec.jobTitle ? ` • Việc mới: ${dec.jobTitle}` : ''}`
+                              : `CV: ${dec.positionTitle || dec.previousPosition || '—'}${dec.jobTitle ? ` • Việc: ${dec.jobTitle}` : ''}`}
                             {dec.newBranch ? ` • ${dec.newBranch}` : ''}
                           </div>
                         </td>
@@ -797,28 +835,33 @@ export const AppointmentManagementView: React.FC<AppointmentManagementViewProps>
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                         <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
-                          <div className="text-[11px] font-bold text-slate-500 uppercase">Phòng ban & Chi nhánh</div>
+                          <div className="text-[11px] font-bold text-slate-500 uppercase">Cơ cấu 3 cấp & Chi nhánh</div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Building2 className="w-3.5 h-3.5 text-slate-400" />
                             <span className="text-slate-600">
-                              {h.previousDepartment || '—'}
+                              {[h.previousDivisionName, h.previousDepartment].filter(Boolean).join(' → ') || '—'}
                               {h.previousBranch ? ` (${h.previousBranch})` : ''}
                             </span>
                             <span className="text-slate-400">→</span>
                             <span className="font-bold text-slate-900">
-                              {h.departmentName || '—'}
+                              {[h.divisionName, h.departmentName, h.subDepartmentName].filter(Boolean).join(' → ') || '—'}
                               {h.newBranch ? ` (${h.newBranch})` : ''}
                             </span>
                           </div>
                         </div>
 
                         <div className="bg-white p-3 rounded-xl border border-slate-200 space-y-1">
-                          <div className="text-[11px] font-bold text-slate-500 uppercase">Chức vụ / Vị trí</div>
+                          <div className="text-[11px] font-bold text-slate-500 uppercase">Chức vụ & Công việc</div>
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-slate-500 line-through">{h.previousPosition || 'Chưa có'}</span>
+                            <span className="text-slate-500 line-through">
+                              {h.previousPosition || 'Chưa có'}
+                              {h.previousJobTitle ? ` (${h.previousJobTitle})` : ''}
+                            </span>
                             <span className="text-slate-400">→</span>
                             <span className="font-bold text-blue-700">
-                              {mType === 'mien_nhiem' ? `${h.positionTitle} (Đã miễn nhiệm)` : h.positionTitle || '—'}
+                              {mType === 'mien_nhiem'
+                                ? `${h.positionTitle} (Đã miễn nhiệm)`
+                                : `${h.positionTitle || '—'}${h.jobTitle ? ` • Việc: ${h.jobTitle}` : ''}`}
                             </span>
                           </div>
                         </div>

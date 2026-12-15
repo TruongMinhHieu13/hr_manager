@@ -332,7 +332,7 @@ export async function initRbacTablesAndSeed() {
     // 10. Đồng bộ danh mục menu & quyền từ source code
     await syncPermissionsAndMenus(client);
 
-    // 11. Khởi tạo các nhóm quyền mẫu nếu bảng roles đang trống
+    // 11. Khởi tạo các nhóm quyền mặc định nếu bảng roles đang trống
     const roleCountRes = await client.query(`SELECT COUNT(*)::int AS cnt FROM roles`);
     if (roleCountRes.rows[0].cnt === 0) {
       const defaultRoles = [

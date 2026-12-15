@@ -19,12 +19,18 @@ import {
 import { uniformApi } from '../../uniformApi';
 import { fileToBase64, rbacApi } from '../../rbacApi';
 import { UniformCategory, UniformItem } from '../../uniformTypes';
+import { AppSettings } from '../../types';
+import { exportUniformCatalogExcel } from '../../utils/uniformCatalogExcel';
 import { useNoticeModal } from './useNoticeModal';
 
 const ITEM_TYPES = ['Áo', 'Quần', 'Váy', 'Bộ đồng phục', 'Giày', 'Mũ', 'Phụ kiện'];
 const UNITS = ['Chiếc', 'Bộ', 'Đôi', 'Cái'];
 
-export const UniformItemsView: React.FC = () => {
+interface UniformItemsViewProps {
+  companySettings?: AppSettings | null;
+}
+
+export const UniformItemsView: React.FC<UniformItemsViewProps> = ({ companySettings = null }) => {
   const { showAlert, showConfirm, NoticeModal } = useNoticeModal();
   const [items, setItems] = useState<UniformItem[]>([]);
   const [categories, setCategories] = useState<UniformCategory[]>([]);
@@ -42,6 +48,7 @@ export const UniformItemsView: React.FC = () => {
   const [viewingItem, setViewingItem] = useState<UniformItem | null>(null);
   const [openMenu, setOpenMenu] = useState<{ id: string; top: number; left: number; openUp: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -222,22 +229,38 @@ export const UniformItemsView: React.FC = () => {
     });
   };
 
-  const handleExportExcel = () => {
-    const rows = filtered.map((item, idx) => ({
-      STT: idx + 1,
-      'Mã đồng phục': item.code,
-      'Tên đồng phục': item.name,
-      'Nhóm đồng phục': item.categoryName || '',
-      'Loại đồng phục': item.itemType,
-      'Đơn vị tính': item.unit,
-      'Trạng thái': item.status === 'active' ? 'Đang sử dụng' : 'Ngừng sử dụng',
-      'Mô tả': item.description || '',
-      'Ghi chú': item.note || '',
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'DanhMucDongPhuc');
-    XLSX.writeFile(wb, `Danh_Muc_Dong_Phuc_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  const handleExportExcel = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const selectedCatName = filterCategory
+        ? categories.find((c) => c.id === filterCategory)?.name || ''
+        : '';
+      const statusLabel =
+        filterStatus === 'active'
+          ? 'Đang sử dụng'
+          : filterStatus === 'inactive'
+          ? 'Ngừng sử dụng'
+          : '';
+      await exportUniformCatalogExcel({
+        items: filtered,
+        categories,
+        companySettings,
+        filterSummary: {
+          search: search.trim() || undefined,
+          categoryName: selectedCatName || undefined,
+          statusLabel: statusLabel || undefined,
+        },
+      });
+    } catch (err) {
+      showAlert({
+        title: 'Lỗi xuất file Excel',
+        message: err instanceof Error ? err.message : 'Không thể xuất file Excel danh mục đồng phục.',
+        type: 'error',
+      });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleImportExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -252,17 +275,30 @@ export const UniformItemsView: React.FC = () => {
       const buf = await file.arrayBuffer();
       const wb = XLSX.read(buf);
       const ws = wb.Sheets[wb.SheetNames[0]];
-      const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws);
-      totalRows = jsonRows.length;
-      const mapped = jsonRows.map((r) => ({
-        code: r['Mã đồng phục'] || r['code'] || r['Ma'] || '',
-        name: r['Tên đồng phục'] || r['name'] || r['Ten'] || '',
-        categoryName: r['Nhóm đồng phục'] || r['categoryName'] || '',
-        itemType: r['Loại đồng phục'] || r['itemType'] || 'Áo',
-        unit: r['Đơn vị tính'] || r['unit'] || 'Chiếc',
-        description: r['Mô tả'] || r['description'] || '',
-        note: r['Ghi chú'] || r['note'] || '',
-      }));
+      const rawMatrix = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1 });
+      let headerRowIdx = 0;
+      for (let i = 0; i < Math.min(rawMatrix.length, 15); i++) {
+        const rowVals = (rawMatrix[i] || []).map((v) => String(v ?? '').trim().toLowerCase());
+        if (rowVals.some((v) => v === 'mã đồng phục' || v === 'code' || v === 'ma')) {
+          headerRowIdx = i;
+          break;
+        }
+      }
+      const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, {
+        range: headerRowIdx,
+      });
+      const mapped = jsonRows
+        .map((r) => ({
+          code: String(r['Mã đồng phục'] || r['code'] || r['Ma'] || '').trim(),
+          name: String(r['Tên đồng phục'] || r['name'] || r['Ten'] || '').trim(),
+          categoryName: String(r['Nhóm đồng phục'] || r['categoryName'] || '').trim(),
+          itemType: String(r['Loại đồng phục'] || r['itemType'] || 'Áo').trim(),
+          unit: String(r['Đơn vị tính'] || r['unit'] || 'Chiếc').trim(),
+          description: String(r['Mô tả'] || r['description'] || '').trim(),
+          note: String(r['Ghi chú'] || r['note'] || '').trim(),
+        }))
+        .filter((r) => r.code && r.name && !r.code.toUpperCase().startsWith('TỔNG CỘNG'));
+      totalRows = mapped.length;
       const res = await uniformApi.importItems(mapped);
       successRows = (res.inserted || 0) + (res.updated || 0);
       failedRows = res.errors?.length || 0;
@@ -329,10 +365,11 @@ export const UniformItemsView: React.FC = () => {
           <button
             type="button"
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer"
+            disabled={exporting}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg cursor-pointer disabled:opacity-50"
           >
             <Download className="w-3.5 h-3.5" />
-            Export Excel
+            {exporting ? 'Đang xuất Excel...' : 'Export Excel'}
           </button>
           <button
             type="button"

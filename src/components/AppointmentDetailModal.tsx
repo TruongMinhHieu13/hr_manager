@@ -148,16 +148,31 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
     const month = signParts[1] || '...';
     const year = signParts[0] || '....';
 
+    const prevOrgPath = [
+      decision.previousDivisionName,
+      decision.previousDepartment,
+      decision.previousSubDepartment,
+    ]
+      .filter(Boolean)
+      .join(' - ');
+    const nextOrgPath = [
+      decision.divisionName || decision.previousDivisionName,
+      decision.departmentName || decision.previousDepartment,
+      decision.newSubDepartment || decision.subDepartmentName || decision.previousSubDepartment,
+    ]
+      .filter(Boolean)
+      .join(' - ');
+
     const titleText = `V/v: ${TYPE_LABEL[decision.decisionType]}`;
     let article1 = '';
     if (decision.decisionType === 'bo_nhiem') {
-      article1 = `Bổ nhiệm Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) giữ chức vụ: <strong>${decision.positionTitle}</strong> tại đơn vị: <strong>${decision.departmentName}</strong>.`;
+      article1 = `Bổ nhiệm Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) giữ chức vụ: <strong>${decision.positionTitle}</strong>${decision.jobTitle ? `, công việc: <strong>${decision.jobTitle}</strong>` : ''} tại đơn vị: <strong>${nextOrgPath || decision.departmentName || '—'}</strong>.`;
     } else if (decision.decisionType === 'mien_nhiem') {
-      article1 = `Miễn nhiệm chức vụ: <strong>${decision.positionTitle}</strong> tại đơn vị: <strong>${decision.departmentName}</strong> đối với Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>).`;
+      article1 = `Miễn nhiệm chức vụ: <strong>${decision.positionTitle}</strong> tại đơn vị: <strong>${nextOrgPath || decision.departmentName || '—'}</strong> đối với Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>)${decision.jobTitle ? `, chuyển sang công việc: <strong>${decision.jobTitle}</strong>` : ''}.`;
     } else if (decision.decisionType === 'thuyen_chuyen') {
-      article1 = `Thuyên chuyển Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) từ đơn vị <strong>${decision.previousDepartment || '—'}</strong> sang công tác tại đơn vị: <strong>${decision.departmentName}</strong>${decision.newBranch ? ` (Chi nhánh: <strong>${decision.newBranch}</strong>)` : ''} với chức vụ/vị trí: <strong>${decision.positionTitle || decision.previousPosition || '—'}</strong>.`;
+      article1 = `Thuyên chuyển Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) từ đơn vị <strong>${prevOrgPath || decision.previousDepartment || '—'}</strong> sang công tác tại đơn vị: <strong>${nextOrgPath || decision.departmentName || '—'}</strong>${decision.newBranch ? ` (Chi nhánh: <strong>${decision.newBranch}</strong>)` : ''} với chức vụ: <strong>${decision.positionTitle || decision.previousPosition || '—'}</strong>${decision.jobTitle ? `, công việc: <strong>${decision.jobTitle}</strong>` : ''}.`;
     } else {
-      article1 = `Điều động Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) đến công tác tại đơn vị: <strong>${decision.departmentName}</strong>${decision.newBranch ? ` (Chi nhánh: <strong>${decision.newBranch}</strong>)` : ''} với vị trí: <strong>${decision.positionTitle || decision.previousPosition || '—'}</strong>${decision.durationText ? ` trong thời hạn <strong>${decision.durationText}</strong>` : ''}.`;
+      article1 = `Điều động Ông/Bà: <strong>${decision.fullName}</strong> (MSNV: <strong>${decision.msnv}</strong>) đến công tác tại đơn vị: <strong>${nextOrgPath || decision.departmentName || '—'}</strong>${decision.newBranch ? ` (Chi nhánh: <strong>${decision.newBranch}</strong>)` : ''} với chức vụ: <strong>${decision.positionTitle || decision.previousPosition || '—'}</strong>${decision.jobTitle ? `, công việc: <strong>${decision.jobTitle}</strong>` : ''}${decision.durationText ? ` trong thời hạn <strong>${decision.durationText}</strong>` : ''}.`;
     }
 
     const html = `<!DOCTYPE html>
@@ -260,7 +275,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                 spacing: { after: 120 },
                 children: [
                   new TextRun({
-                    text: `Trước thay đổi: ${decision.previousBranch ? `${decision.previousBranch} - ` : ''}${decision.previousDepartment || '—'} (${decision.previousPosition || '—'})`,
+                    text: `Trước thay đổi: ${decision.previousBranch ? `${decision.previousBranch} - ` : ''}${[decision.previousDivisionName, decision.previousDepartment, decision.previousSubDepartment].filter(Boolean).join(' / ') || '—'} | Chức vụ: ${decision.previousPosition || '—'}${decision.previousJobTitle ? ` | Công việc: ${decision.previousJobTitle}` : ''}`,
                     size: 24,
                   }),
                 ],
@@ -269,7 +284,7 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                 spacing: { after: 120 },
                 children: [
                   new TextRun({
-                    text: `Sau thay đổi: ${decision.newBranch ? `${decision.newBranch} - ` : ''}${decision.departmentName || '—'} (${decision.positionTitle || '—'})`,
+                    text: `Sau thay đổi: ${decision.newBranch ? `${decision.newBranch} - ` : ''}${[decision.divisionName || decision.previousDivisionName, decision.departmentName || decision.previousDepartment, decision.newSubDepartment || decision.subDepartmentName || decision.previousSubDepartment].filter(Boolean).join(' / ') || '—'} | Chức vụ: ${decision.positionTitle || '—'}${decision.jobTitle ? ` | Công việc: ${decision.jobTitle}` : ''}`,
                     bold: true,
                     size: 24,
                   }),
@@ -376,10 +391,19 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                 Chi nhánh: <strong className="text-slate-800">{decision.previousBranch || '—'}</strong>
               </div>
               <div>
-                Phòng ban: <strong className="text-slate-800">{decision.previousDepartment || '—'}</strong>
+                Cấp 1 (Khối): <strong className="text-slate-800">{decision.previousDivisionName || '—'}</strong>
               </div>
               <div>
-                Chức vụ / Vị trí: <strong className="text-slate-800">{decision.previousPosition || '—'}</strong>
+                Cấp 2 (Phòng ban): <strong className="text-slate-800">{decision.previousDepartment || '—'}</strong>
+              </div>
+              <div>
+                Cấp 3 (Bộ phận con): <strong className="text-slate-800">{decision.previousSubDepartment || '—'}</strong>
+              </div>
+              <div>
+                Công việc: <strong className="text-slate-800">{decision.previousJobTitle || '—'}</strong>
+              </div>
+              <div>
+                Chức vụ: <strong className="text-slate-800">{decision.previousPosition || '—'}</strong>
               </div>
             </div>
 
@@ -389,10 +413,31 @@ export const AppointmentDetailModal: React.FC<AppointmentDetailModalProps> = ({
                 Chi nhánh: <strong className="text-slate-900">{decision.newBranch || decision.previousBranch || '—'}</strong>
               </div>
               <div>
-                Phòng ban: <strong className="text-slate-900">{decision.departmentName || '—'}</strong>
+                Cấp 1 (Khối):{' '}
+                <strong className="text-slate-900">
+                  {decision.divisionName || decision.previousDivisionName || '—'}
+                </strong>
               </div>
               <div>
-                Chức vụ / Vị trí:{' '}
+                Cấp 2 (Phòng ban):{' '}
+                <strong className="text-slate-900">
+                  {decision.departmentName || decision.previousDepartment || '—'}
+                </strong>
+              </div>
+              <div>
+                Cấp 3 (Bộ phận con):{' '}
+                <strong className="text-slate-900">
+                  {decision.newSubDepartment || decision.subDepartmentName || decision.previousSubDepartment || '—'}
+                </strong>
+              </div>
+              <div>
+                Công việc:{' '}
+                <strong className="text-slate-900">
+                  {decision.jobTitle || (decision.decisionType === 'mien_nhiem' ? '—' : decision.previousJobTitle || '—')}
+                </strong>
+              </div>
+              <div>
+                Chức vụ:{' '}
                 <strong className="text-blue-700">
                   {decision.decisionType === 'mien_nhiem'
                     ? `${decision.positionTitle} (Miễn nhiệm)`

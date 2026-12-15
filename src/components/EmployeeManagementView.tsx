@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { apiFetch } from '../auth/fetchInterceptor';
 import {
   UserPlus,
   FileSpreadsheet,
@@ -159,7 +160,6 @@ interface EmployeeManagementViewProps {
   onOpenImportModal: () => void;
   onGoToBatchPrint: () => void;
   onOpenPrintDialog: (employeeIds?: string[]) => void;
-  onSeedSampleEmployees?: () => Promise<void>;
   onSyncComplete?: () => Promise<void> | void;
   initialViewingEmployeeId?: string | null;
   onClearInitialViewingEmployeeId?: () => void;
@@ -185,7 +185,6 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
   onOpenImportModal,
   onGoToBatchPrint,
   onOpenPrintDialog,
-  onSeedSampleEmployees,
   onSyncComplete,
   initialViewingEmployeeId,
   onClearInitialViewingEmployeeId,
@@ -246,7 +245,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
       return;
     }
     try {
-      const res = await fetch(`/api/work-history/check-cccd/${clean}`);
+      const res = await apiFetch(`/api/work-history/check-cccd/${clean}`);
       const data = await res.json();
       if (data.exists && (data.employee || (data.summary && data.summary.totalTurns > 0))) {
         // Nếu đang sửa và trùng với chính mình thì bỏ qua

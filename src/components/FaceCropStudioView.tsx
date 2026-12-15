@@ -1041,10 +1041,10 @@ export const FaceCropStudioView: React.FC<FaceCropStudioViewProps> = ({
     }
     return {
       id: 'preview_ai_crop',
-      msnv: '06868',
-      fullName: 'TÊN NHÂN VIÊN',
-      department: 'Bảo trì vận hành',
-      joinDate: '02/10/2026',
+      msnv: 'MSNV',
+      fullName: 'HỌ VÀ TÊN',
+      department: 'BỘ PHẬN',
+      joinDate: '--/--/----',
       photoUrl: croppedDataUrl,
       printCount: 0,
       lastPrintedAt: '',

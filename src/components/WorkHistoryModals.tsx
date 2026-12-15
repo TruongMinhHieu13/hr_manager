@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { apiFetch } from '../auth/fetchInterceptor';
 import { X, UserMinus, UserCheck } from 'lucide-react';
 import { ResignationType, RehireEligibility } from '../types';
 
@@ -37,7 +38,7 @@ export const TerminateModal: React.FC<TerminateModalProps> = ({
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch('/api/work-history/terminate', {
+      const res = await apiFetch('/api/work-history/terminate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -190,7 +191,7 @@ export const RehireModal: React.FC<RehireModalProps> = ({
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch('/api/work-history/rehire', {
+      const res = await apiFetch('/api/work-history/rehire', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

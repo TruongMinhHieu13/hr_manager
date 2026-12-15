@@ -71,7 +71,6 @@ import {
   OFFICIAL_VIETSUN_LOGO,
   ParentDepartment,
   PrintHistory,
-  SAMPLE_EMPLOYEES_SEED,
   SubDepartment,
   OnboardingSummary,
   generateDeptCode,
@@ -372,15 +371,6 @@ export default function App() {
       void loadWorkspaceData();
     }
   }, [isAuthenticated]);
-
-  const handleSeedSampleEmployees = async () => {
-    try {
-      await api.seedSampleEmployees();
-      await loadWorkspaceData();
-    } catch (err) {
-      console.error('Lỗi nạp nhân viên mẫu:', err);
-    }
-  };
 
   // Employee CRUD Handlers (PostgreSQL)
   const handleAddEmployee = async (
@@ -2349,7 +2339,6 @@ export default function App() {
                 .map((e) => e.id);
               handleOpenPrintDialog(deptIds);
             }}
-            onSeedSampleEmployees={handleSeedSampleEmployees}
             onOpenPrintDialog={handleOpenPrintDialog}
           />
         )}
@@ -2375,7 +2364,6 @@ export default function App() {
             onOpenImportModal={() => setIsImportModalOpen(true)}
             onGoToBatchPrint={() => setActiveTab('print')}
             onOpenPrintDialog={handleOpenPrintDialog}
-            onSeedSampleEmployees={handleSeedSampleEmployees}
             onSyncComplete={loadWorkspaceData}
             initialViewingEmployeeId={initialViewingEmployeeId}
             onClearInitialViewingEmployeeId={() => setInitialViewingEmployeeId(null)}
@@ -2411,7 +2399,7 @@ export default function App() {
         {activeTab === 'uniform_dashboard' && (
           <UniformDashboardView onNavigateTab={(tab) => setActiveTab(tab)} />
         )}
-        {activeTab === 'uniform_items' && <UniformItemsView />}
+        {activeTab === 'uniform_items' && <UniformItemsView companySettings={activeSettings} />}
         {activeTab === 'uniform_sizes' && (
           <UniformSizesView employees={employees} departments={departments} />
         )}
@@ -2427,6 +2415,7 @@ export default function App() {
             employees={employees}
             departments={departments}
             subDepartments={subDepartments}
+            companySettings={activeSettings}
           />
         )}
         {activeTab === 'uniform_tracking' && (
@@ -2530,6 +2519,7 @@ export default function App() {
         {activeTab === 'expiring_contracts' && (
           <ExpiringContractsView
             employees={employees}
+            appSettings={settings}
             onNavigate={setActiveTab}
             onOpenPrintDialog={handleOpenPrintDialog}
             onUpdateEmployee={handleUpdateEmployee}

@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { apiFetch } from '../auth/fetchInterceptor';
 import { VIETSUN_LOGO_BASE64 } from './vietsunLogoBase64';
 import { SALARY_TEMPLATE_EXCEL_BASE64 } from './salaryTemplateBase64';
 
@@ -212,7 +213,7 @@ export async function downloadSalaryTemplateExcel(): Promise<void> {
 
   // 2. Dự phòng 1: Gọi endpoint API tải file đính kèm query timestamp chống cache
   try {
-    const res = await fetch(`/api/templates/download/salary-contract?t=${Date.now()}`, {
+    const res = await apiFetch(`/api/templates/download/salary-contract?t=${Date.now()}`, {
       cache: 'no-store',
       headers: {
         Pragma: 'no-cache',

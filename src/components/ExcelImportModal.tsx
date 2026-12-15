@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import { apiFetch } from '../auth/fetchInterceptor';
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
 import {
@@ -405,7 +406,8 @@ function triggerBlobDownload(blob: Blob, filename: string) {
 }
 
 async function buildVietSunWorkbookBuffer(
-  dataRows: Array<Array<string | number | null>>
+  dataRows: Array<Array<string | number | null>>,
+  options?: { enableRow5AutoFilter?: boolean }
 ): Promise<ExcelJS.Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'VietSun HR';
@@ -413,7 +415,11 @@ async function buildVietSunWorkbookBuffer(
   wb.modified = new Date();
 
   const ws = wb.addWorksheet('DanhSachNhanVien', {
-    views: [{ showGridLines: true }],
+    views: [
+      options?.enableRow5AutoFilter
+        ? { showGridLines: true, state: 'frozen', ySplit: 5 }
+        : { showGridLines: true },
+    ],
   });
 
   // Đầy đủ 51 cột theo cấu trúc file nhân sự chuẩn VietSun (chèn cột trống AW tại index 48)
@@ -582,6 +588,13 @@ async function buildVietSunWorkbookBuffer(
     }
   });
 
+  if (options?.enableRow5AutoFilter) {
+    ws.autoFilter = {
+      from: { row: 5, column: 1 },
+      to: { row: Math.max(5, 5 + dataRows.length), column: TOTAL_EMPLOYEE_EXCEL_COLUMNS },
+    };
+  }
+
   return await wb.xlsx.writeBuffer();
 }
 
@@ -606,7 +619,7 @@ export async function downloadSampleExcelTemplate() {
   }
 
   try {
-    const res = await fetch(`/api/templates/download/employee?t=${Date.now()}`, {
+    const res = await apiFetch(`/api/templates/download/employee?t=${Date.now()}`, {
       cache: 'no-store',
       headers: {
         Pragma: 'no-cache',
@@ -701,7 +714,7 @@ export async function exportEmployeesToExcel(employees: Employee[]) {
       ];
     }
   );
-  const buffer = await buildVietSunWorkbookBuffer(rows);
+  const buffer = await buildVietSunWorkbookBuffer(rows, { enableRow5AutoFilter: true });
   const stringTime = getFormattedStringTime();
   triggerBlobDownload(
     new Blob([buffer], {

@@ -14,7 +14,7 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  Download,
+  FileSpreadsheet,
   FileText,
   ExternalLink,
   CheckCircle2,
@@ -28,8 +28,9 @@ import {
   FileSignature,
   MoreVertical,
   History,
+  Loader2,
 } from 'lucide-react';
-import { ActiveTab, Employee } from '../types';
+import { ActiveTab, AppSettings, Employee } from '../types';
 import { stripViAccents } from './EmployeeManagementView';
 import { DocumentGeneratorModal } from './DocumentGeneratorModal';
 import { TerminateContractModal } from './TerminateContractModal';
@@ -37,9 +38,11 @@ import { RenewContractModal } from './RenewContractModal';
 import { ContractHistoryModal } from './ContractHistoryModal';
 import { ErrorBoundary } from './ErrorBoundary';
 import { isContractTerminated } from '../utils/employeeUtils';
+import { exportExpiringContractsExcel } from '../utils/expiringContractsExcel';
 
 interface ExpiringContractsViewProps {
   employees: Employee[];
+  appSettings?: AppSettings | null;
   onNavigate: (tab: ActiveTab) => void;
   onOpenPrintDialog?: (employeeIds?: string[]) => void;
   onUpdateEmployee?: (id: string, updates: Partial<Employee>) => Promise<unknown>;
@@ -85,6 +88,7 @@ function parseFullDate(dateStr?: string): Date | null {
 
 export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
   employees,
+  appSettings,
   onNavigate,
   onOpenPrintDialog,
   onUpdateEmployee,
@@ -94,8 +98,14 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
     'all' | '7days' | '15days' | '30days' | '60days' | 'expired'
   >('30days');
   const [contractSearch, setContractSearch] = useState<string>('');
+  const [contractDivisionFilter, setContractDivisionFilter] = useState<string>('ALL');
   const [contractDeptFilter, setContractDeptFilter] = useState<string>('ALL');
   const [contractTypeFilter, setContractTypeFilter] = useState<string>('ALL');
+  const [contractDurationFilter, setContractDurationFilter] = useState<string>('ALL');
+  const [contractStatusFilter, setContractStatusFilter] = useState<
+    'ALL' | 'expired' | 'today' | 'urgent' | 'warning' | 'upcoming'
+  >('ALL');
+  const [exportingExcel, setExportingExcel] = useState<boolean>(false);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
 
@@ -257,13 +267,32 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
     };
   }, [expiringContractsList]);
 
+  // Danh sách Khối duy nhất
+  const uniqueDivisions = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of expiringContractsList) {
+      const div = (item.employee.khoi || '').trim();
+      if (div) set.add(div);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [expiringContractsList]);
+
   // Danh sách các loại HĐ duy nhất
   const uniqueContractTypes = useMemo(() => {
     const set = new Set<string>();
     for (const item of expiringContractsList) {
       if (item.loaiHd) set.add(item.loaiHd);
     }
-    return Array.from(set).sort();
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
+  }, [expiringContractsList]);
+
+  // Danh sách thời hạn HĐ duy nhất
+  const uniqueDurations = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of expiringContractsList) {
+      if (item.thoiHan) set.add(item.thoiHan);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
   }, [expiringContractsList]);
 
   // Lọc hợp đồng theo điều kiện
@@ -283,6 +312,12 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
       result = result.filter((item) => item.diffDays < 0);
     }
 
+    // Khối
+    if (contractDivisionFilter !== 'ALL') {
+      const targetDiv = stripViAccents(contractDivisionFilter);
+      result = result.filter((item) => stripViAccents(item.employee.khoi || '') === targetDiv);
+    }
+
     // Phòng ban
     if (contractDeptFilter !== 'ALL') {
       const target = stripViAccents(contractDeptFilter);
@@ -300,6 +335,16 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
       result = result.filter((item) => item.loaiHd === contractTypeFilter);
     }
 
+    // Thời hạn HĐ
+    if (contractDurationFilter !== 'ALL') {
+      result = result.filter((item) => item.thoiHan === contractDurationFilter);
+    }
+
+    // Tình trạng hết hạn
+    if (contractStatusFilter !== 'ALL') {
+      result = result.filter((item) => item.status === contractStatusFilter);
+    }
+
     // Tìm kiếm
     if (contractSearch.trim()) {
       const term = contractSearch.trim().toLowerCase();
@@ -308,6 +353,9 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
           item.employee.fullName.toLowerCase().includes(term) ||
           item.employee.msnv.toLowerCase().includes(term) ||
           (item.employee.department || '').toLowerCase().includes(term) ||
+          (item.employee.phongBan || '').toLowerCase().includes(term) ||
+          (item.employee.chucVu || '').toLowerCase().includes(term) ||
+          (item.employee.congViec || '').toLowerCase().includes(term) ||
           item.soHd.toLowerCase().includes(term) ||
           item.loaiHd.toLowerCase().includes(term)
       );
@@ -317,8 +365,11 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
   }, [
     expiringContractsList,
     contractRangeFilter,
+    contractDivisionFilter,
     contractDeptFilter,
     contractTypeFilter,
+    contractDurationFilter,
+    contractStatusFilter,
     contractSearch,
   ]);
 
@@ -353,55 +404,59 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
     return pages;
   }, [totalPages, safeCurrentPage]);
 
-  // Xuất file CSV danh sách người sắp hết hạn hợp đồng
-  const handleExportExpiringContracts = () => {
-    const headers = [
-      'STT',
-      'MSNV',
-      'Họ và tên',
-      'Bộ phận / Phòng ban',
-      'Chức vụ / Công việc',
-      'Loại HĐ',
-      'Số HĐ',
-      'Thời hạn',
-      'Từ ngày',
-      'Đến ngày (Ngày hết hạn)',
-      'Số ngày còn lại',
-      'Tình trạng',
-    ];
+  // Xuất file Excel (.xlsx) thiết kế đẹp, có logo công ty & AutoFilter cho toàn bộ cột
+  const handleExportExpiringContracts = async () => {
+    if (filteredExpiringContracts.length === 0 || exportingExcel) return;
 
-    const rows = filteredExpiringContracts.map((item, idx) => {
-      let statusText = '';
-      if (item.status === 'expired') statusText = `Đã quá hạn ${Math.abs(item.diffDays)} ngày`;
-      else if (item.status === 'today') statusText = 'Hết hạn hôm nay';
-      else statusText = `Còn ${item.diffDays} ngày`;
+    const rangeLabels: Record<typeof contractRangeFilter, string> = {
+      '30days': 'Cần xử lý (≤ 30 ngày & quá hạn)',
+      expired: 'Đã quá hạn',
+      '7days': 'Gấp trong 7 ngày',
+      '15days': 'Trong 15 ngày',
+      '60days': 'Trong 60 ngày',
+      all: 'Tất cả có hợp đồng',
+    };
 
-      return [
-        idx + 1,
-        `"${item.employee.msnv || ''}"`,
-        `"${item.employee.fullName || ''}"`,
-        `"${item.employee.department || item.employee.phongBan || ''}"`,
-        `"${item.employee.congViec || item.employee.chucVu || ''}"`,
-        `"${item.loaiHd || ''}"`,
-        `"${item.soHd || ''}"`,
-        `"${item.thoiHan || ''}"`,
-        `"${item.tuNgay || ''}"`,
-        `"${item.denNgay || ''}"`,
-        item.diffDays,
-        `"${statusText}"`,
-      ];
-    });
+    const statusLabels: Record<typeof contractStatusFilter, string> = {
+      ALL: 'Tất cả',
+      expired: 'Đã quá hạn',
+      today: 'Hết hạn hôm nay',
+      urgent: 'Gấp (≤ 7 ngày)',
+      warning: '8 - 30 ngày',
+      upcoming: 'Trên 30 ngày',
+    };
 
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Danh_Sach_Hop_Dong_Sap_Het_Han_${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    try {
+      setExportingExcel(true);
+      await exportExpiringContractsExcel({
+        items: filteredExpiringContracts.map((item) => ({
+          employee: item.employee,
+          diffDays: item.diffDays,
+          status: item.status,
+          loaiHd: item.loaiHd,
+          soHd: item.soHd,
+          thoiHan: item.thoiHan,
+          tuNgay: item.tuNgay,
+          denNgay: item.denNgay,
+        })),
+        companySettings: appSettings,
+        filterSummary: {
+          rangeLabel: rangeLabels[contractRangeFilter],
+          division: contractDivisionFilter,
+          department: contractDeptFilter,
+          contractType: contractTypeFilter,
+          duration: contractDurationFilter,
+          statusLabel: statusLabels[contractStatusFilter],
+          search: contractSearch.trim(),
+        },
+      });
+      showToast(`Đã xuất file Excel (.xlsx) gồm ${filteredExpiringContracts.length} hợp đồng.`);
+    } catch (err) {
+      console.error('Lỗi xuất Excel hợp đồng sắp hết hạn:', err);
+      showToast('Không thể tạo file Excel. Vui lòng thử lại.', 'error');
+    } finally {
+      setExportingExcel(false);
+    }
   };
 
   return (
@@ -437,12 +492,16 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
           <button
             type="button"
             onClick={handleExportExpiringContracts}
-            disabled={filteredExpiringContracts.length === 0}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl cursor-pointer transition-colors"
-            title="Xuất danh sách ra file Excel / CSV"
+            disabled={filteredExpiringContracts.length === 0 || exportingExcel}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl cursor-pointer transition-colors shadow-2xs"
+            title="Xuất danh sách chuẩn Excel (.xlsx) có logo & bộ lọc từng cột"
           >
-            <Download className="w-4 h-4 text-slate-500" />
-            Xuất Excel
+            {exportingExcel ? (
+              <Loader2 className="w-4 h-4 text-emerald-700 animate-spin" />
+            ) : (
+              <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+            )}
+            <span>{exportingExcel ? 'Đang xuất Excel...' : 'Xuất Excel (.xlsx)'}</span>
           </button>
 
           <button
@@ -587,43 +646,62 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
 
       {/* Khối Bảng Danh Sách */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-xs overflow-hidden">
-        {/* Toolbar Lọc & Tìm kiếm */}
-        <div className="p-5 border-b border-slate-200 flex flex-col md:flex-row items-stretch md:items-center gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={contractSearch}
-              onChange={(e) => {
-                setContractSearch(e.target.value);
-                setCurrentPage(1);
-              }}
-              placeholder="Tìm theo Họ tên, MSNV, Số HĐ, Bộ phận..."
-              className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 transition-colors"
-            />
-          </div>
+        {/* Toolbar Lọc & Tìm kiếm đầy đủ các trường */}
+        <div className="p-5 border-b border-slate-200 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+            <div className="relative sm:col-span-2 lg:col-span-2">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={contractSearch}
+                onChange={(e) => {
+                  setContractSearch(e.target.value);
+                  setCurrentPage(1);
+                }}
+                placeholder="Tìm Họ tên, MSNV, Số HĐ, Chức vụ, Công việc..."
+                className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 transition-colors"
+              />
+            </div>
 
-          <div className="relative w-full md:w-56">
-            <select
-              value={contractDeptFilter}
-              onChange={(e) => {
-                setContractDeptFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="w-full pl-3 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 cursor-pointer appearance-none"
-            >
-              <option value="ALL">Tất cả các bộ phận ({uniqueDepartments.length})</option>
-              {uniqueDepartments.map((dept) => (
-                <option key={dept} value={dept}>
-                  {dept}
-                </option>
-              ))}
-            </select>
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 rotate-90 pointer-events-none" />
-          </div>
+            <div className="relative">
+              <select
+                value={contractDivisionFilter}
+                onChange={(e) => {
+                  setContractDivisionFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="w-full pl-3 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 cursor-pointer appearance-none"
+              >
+                <option value="ALL">Tất cả khối ({uniqueDivisions.length})</option>
+                {uniqueDivisions.map((div) => (
+                  <option key={div} value={div}>
+                    {div}
+                  </option>
+                ))}
+              </select>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 rotate-90 pointer-events-none" />
+            </div>
 
-          {uniqueContractTypes.length > 0 && (
-            <div className="relative w-full md:w-44">
+            <div className="relative">
+              <select
+                value={contractDeptFilter}
+                onChange={(e) => {
+                  setContractDeptFilter(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="w-full pl-3 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 cursor-pointer appearance-none"
+              >
+                <option value="ALL">Tất cả bộ phận ({uniqueDepartments.length})</option>
+                {uniqueDepartments.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 rotate-90 pointer-events-none" />
+            </div>
+
+            <div className="relative">
               <select
                 value={contractTypeFilter}
                 onChange={(e) => {
@@ -632,7 +710,7 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
                 }}
                 className="w-full pl-3 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 cursor-pointer appearance-none"
               >
-                <option value="ALL">Tất cả loại HĐ</option>
+                <option value="ALL">Tất cả loại HĐ ({uniqueContractTypes.length})</option>
                 {uniqueContractTypes.map((type) => (
                   <option key={type} value={type}>
                     {type}
@@ -641,36 +719,91 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
               </select>
               <ChevronRight className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 rotate-90 pointer-events-none" />
             </div>
-          )}
 
-          {(contractSearch || contractDeptFilter !== 'ALL' || contractTypeFilter !== 'ALL' || contractRangeFilter !== '30days') && (
-            <button
-              type="button"
-              onClick={() => {
-                setContractSearch('');
-                setContractDeptFilter('ALL');
-                setContractTypeFilter('ALL');
-                setContractRangeFilter('30days');
-                setCurrentPage(1);
-              }}
-              className="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer shrink-0 transition-colors"
-            >
-              Xóa lọc
-            </button>
-          )}
+            <div className="relative">
+              <select
+                value={contractStatusFilter}
+                onChange={(e) => {
+                  setContractStatusFilter(
+                    e.target.value as 'ALL' | 'expired' | 'today' | 'urgent' | 'warning' | 'upcoming'
+                  );
+                  setCurrentPage(1);
+                }}
+                className="w-full pl-3 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 cursor-pointer appearance-none"
+              >
+                <option value="ALL">Tất cả tình trạng</option>
+                <option value="expired">Đã quá hạn</option>
+                <option value="today">Hết hạn hôm nay</option>
+                <option value="urgent">Gấp (≤ 7 ngày)</option>
+                <option value="warning">Còn 8 - 30 ngày</option>
+                <option value="upcoming">Còn trên 30 ngày</option>
+              </select>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 rotate-90 pointer-events-none" />
+            </div>
+          </div>
 
-          {/* Nút in hợp đồng cho toàn bộ danh sách hiển thị */}
-          {filteredExpiringContracts.length > 0 && (
-            <button
-              type="button"
-              onClick={() => handleOpenDocGenerator(filteredExpiringContracts.map((c) => c.employee))}
-              className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center gap-1.5 transition-colors cursor-pointer ml-auto"
-              title="Mở cửa sổ tạo văn bản hợp đồng cho toàn bộ danh sách đang hiển thị"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-              <span>In HĐ cho tất cả ({filteredExpiringContracts.length})</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {uniqueDurations.length > 0 && (
+                <div className="relative w-44">
+                  <select
+                    value={contractDurationFilter}
+                    onChange={(e) => {
+                      setContractDurationFilter(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="w-full pl-3 pr-8 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 cursor-pointer appearance-none"
+                  >
+                    <option value="ALL">Tất cả thời hạn HĐ</option>
+                    {uniqueDurations.map((dur) => (
+                      <option key={dur} value={dur}>
+                        {dur}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 rotate-90 pointer-events-none" />
+                </div>
+              )}
+
+              {(contractSearch ||
+                contractDivisionFilter !== 'ALL' ||
+                contractDeptFilter !== 'ALL' ||
+                contractTypeFilter !== 'ALL' ||
+                contractDurationFilter !== 'ALL' ||
+                contractStatusFilter !== 'ALL' ||
+                contractRangeFilter !== '30days') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContractSearch('');
+                    setContractDivisionFilter('ALL');
+                    setContractDeptFilter('ALL');
+                    setContractTypeFilter('ALL');
+                    setContractDurationFilter('ALL');
+                    setContractStatusFilter('ALL');
+                    setContractRangeFilter('30days');
+                    setCurrentPage(1);
+                  }}
+                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl cursor-pointer shrink-0 transition-colors"
+                >
+                  Xóa lọc
+                </button>
+              )}
+            </div>
+
+            {/* Nút in hợp đồng cho toàn bộ danh sách hiển thị */}
+            {filteredExpiringContracts.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleOpenDocGenerator(filteredExpiringContracts.map((c) => c.employee))}
+                className="px-3.5 py-2 text-xs font-semibold rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center gap-1.5 transition-colors cursor-pointer ml-auto"
+                title="Mở cửa sổ tạo văn bản hợp đồng cho toàn bộ danh sách đang hiển thị"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                <span>In HĐ cho tất cả ({filteredExpiringContracts.length})</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Bảng Dữ Liệu */}
