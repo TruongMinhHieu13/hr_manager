@@ -165,6 +165,11 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
   const [gapMm, setGapMm] = useState<number>(
     typeof settings.defaultGapMm === 'number' ? settings.defaultGapMm : 4
   );
+  const [rowGapMm, setRowGapMm] = useState<number>(
+    typeof settings.defaultGapMm === 'number' && settings.defaultGapMm > 0
+      ? Math.max(settings.defaultGapMm, 8)
+      : 8
+  );
   const [marginMm, setMarginMm] = useState<number>(
     typeof settings.defaultMarginMm === 'number' ? settings.defaultMarginMm : 4
   );
@@ -195,6 +200,9 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
     }
     if (typeof settings.defaultGapMm === 'number') {
       setGapMm(settings.defaultGapMm);
+      setRowGapMm(
+        settings.defaultGapMm > 0 ? Math.max(settings.defaultGapMm, 8) : 8
+      );
     }
     if (typeof settings.defaultMarginMm === 'number') {
       setMarginMm(settings.defaultMarginMm);
@@ -1451,7 +1459,7 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
 
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                      Lề giấy / Khoảng cách (mm)
+                      Lề / Ngang / Dọc (mm)
                     </label>
                     <div className="flex items-center gap-1">
                       <input
@@ -1471,7 +1479,17 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
                         value={gapMm}
                         onChange={(e) => setGapMm(Number(e.target.value))}
                         className="w-full px-2 py-1.5 border border-slate-300 rounded-lg font-mono-num"
-                        title="Khoảng cách giữa các thẻ (mm)"
+                        title="Khoảng cách ngang giữa các thẻ (mm)"
+                      />
+                      <span>/</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={30}
+                        value={rowGapMm}
+                        onChange={(e) => setRowGapMm(Number(e.target.value))}
+                        className="w-full px-2 py-1.5 border border-slate-300 rounded-lg font-mono-num"
+                        title="Khoảng cách trên/dưới giữa các hàng thẻ (mm)"
                       />
                     </div>
                   </div>
@@ -1667,7 +1685,8 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
                               style={{
                                 display: 'grid',
                                 gridTemplateColumns: `repeat(${cols}, ${actualCardW}mm)`,
-                                gap: `${gapMm}mm`,
+                                columnGap: `${gapMm}mm`,
+                                rowGap: `${rowGapMm}mm`,
                                 justifyContent: 'space-between',
                               }}
                             >
@@ -1737,7 +1756,8 @@ export const BatchPrintView: React.FC<BatchPrintViewProps> = ({
                 style={{
                   display: 'grid',
                   gridTemplateColumns: `repeat(${cols}, ${actualCardW}mm)`,
-                  gap: `${gapMm}mm`,
+                  columnGap: `${gapMm}mm`,
+                  rowGap: `${rowGapMm}mm`,
                   justifyContent: 'space-between',
                 }}
               >
