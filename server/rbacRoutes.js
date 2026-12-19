@@ -6,7 +6,6 @@ import { hashPassword, verifyPassword, syncPermissionsAndMenus } from './rbacDb.
 import { PERMISSIONS_CATALOG, MODULE_LABELS } from './rbacCatalog.js';
 import {
   REMEMBER_SESSION_TTL_DAYS,
-  SESSION_COOKIE_NAME,
   SESSION_TTL_HOURS,
   authenticate,
   getClientIp,
@@ -23,33 +22,8 @@ import {
   recordCentralizedImport,
   resolveSafeStoragePath,
 } from './importHistoryService.js';
-import { requireAuth } from '../src/middleware/auth.ts';
-import { getOrCreateUser } from '../src/db/users.ts';
 
 const router = express.Router();
-
-function isHttpsRequest(req) {
-  const xfProto = String(req.headers['x-forwarded-proto'] || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  return Boolean(req.secure || xfProto === 'https' || req.protocol === 'https');
-}
-
-function buildSessionCookieHeader(req, value, maxAgeSeconds) {
-  const attrs = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
-    'HttpOnly',
-    'Path=/',
-    `Max-Age=${maxAgeSeconds}`,
-  ];
-  if (isHttpsRequest(req)) {
-    attrs.push('Secure', 'SameSite=None', 'Partitioned');
-  } else {
-    attrs.push('SameSite=Lax');
-  }
-  return attrs.join('; ');
-}
 
 function formatUserResponse(ctx) {
   return {
@@ -173,11 +147,6 @@ router.post('/auth/login', async (req, res) => {
       ipAddress,
     });
 
-    res.setHeader(
-      'Set-Cookie',
-      buildSessionCookieHeader(req, rawToken, Math.floor(ttlMs / 1000))
-    );
-
     return res.json({
       success: true,
       token: rawToken,
@@ -191,61 +160,11 @@ router.post('/auth/login', async (req, res) => {
   }
 });
 
-router.post('/auth/firebase-sync', requireAuth, async (req, res) => {
-  const ipAddress = getClientIp(req);
-  const userAgent = req.headers['user-agent'] || '';
-  try {
-    const fbUser = req.firebaseUser;
-    const syncedUser = await getOrCreateUser(
-      fbUser.uid,
-      fbUser.email || '',
-      fbUser.name || ''
-    );
-    const ctx = await loadUserContext(syncedUser.id);
-    if (!ctx) {
-      return res.status(404).json({ success: false, error: 'Không tìm thấy thông tin tài khoản.' });
-    }
-    if (ctx.status !== 'active') {
-      return res.status(403).json({
-        success: false,
-        error: 'Tài khoản của bạn đã bị khóa hoặc ngừng hoạt động.',
-      });
-    }
-
-    await recordLoginLog({
-      userId: ctx.id,
-      username: ctx.username,
-      ipAddress,
-      userAgent,
-      status: 'success',
-    });
-
-    await recordAuditLog({
-      user: ctx,
-      action: 'LOGIN',
-      moduleCode: 'auth',
-      targetId: ctx.id,
-      description: `Đăng nhập Google (${ctx.email || ctx.username})`,
-      ipAddress,
-    });
-
-    return res.json({
-      success: true,
-      user: formatUserResponse(ctx),
-    });
-  } catch (err) {
-    console.error('[Firebase Auth Sync Error]', err);
-    return res.status(500).json({ success: false, error: 'Lỗi đồng bộ tài khoản đăng nhập.' });
-  }
-});
-
 router.post('/auth/logout', authenticate, async (req, res) => {
   const ipAddress = getClientIp(req);
   const userAgent = req.headers['user-agent'] || '';
   try {
-    if (req.sessionId) {
-      await pool.query(`UPDATE user_sessions SET revoked_at = NOW() WHERE id = $1`, [req.sessionId]);
-    }
+    await pool.query(`UPDATE user_sessions SET revoked_at = NOW() WHERE id = $1`, [req.sessionId]);
     await recordLoginLog({
       userId: req.user.id,
       username: req.user.username,
@@ -261,7 +180,6 @@ router.post('/auth/logout', authenticate, async (req, res) => {
       description: `Đăng xuất hệ thống (${req.user.username})`,
       ipAddress,
     });
-    res.setHeader('Set-Cookie', buildSessionCookieHeader(req, '', 0));
     return res.json({ success: true });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -286,16 +204,7 @@ router.post('/auth/change-password', authenticate, async (req, res) => {
   }
   try {
     const uRes = await pool.query(`SELECT password_hash FROM users WHERE id = $1`, [req.user.id]);
-    if (uRes.rowCount === 0) {
-      return res.status(404).json({ success: false, error: 'Không tìm thấy tài khoản.' });
-    }
-    if (!uRes.rows[0].password_hash) {
-      return res.status(400).json({
-        success: false,
-        error: 'Tài khoản đăng nhập bằng Google không sử dụng mật khẩu nội bộ.',
-      });
-    }
-    if (!verifyPassword(currentPassword, uRes.rows[0].password_hash)) {
+    if (uRes.rowCount === 0 || !verifyPassword(currentPassword, uRes.rows[0].password_hash)) {
       return res.status(400).json({ success: false, error: 'Mật khẩu hiện tại không đúng.' });
     }
     await pool.query(`UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1`, [

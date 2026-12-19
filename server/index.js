@@ -4,7 +4,8 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import apiRouter from './routes.js';
-import { pool } from './db.js';
+import { initTables, pool } from './db.js';
+import { syncDueAppointmentDecisions } from './appointmentRoutes.js';
 
 dotenv.config();
 
@@ -12,40 +13,10 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-app.set('trust proxy', 1);
-const PORT = Number(process.env.PORT) || 3000;
-const isProd = process.env.NODE_ENV === 'production';
+const PORT = process.argv[2] || process.env.PORT || 5000;
 
 // Middleware
-app.use((req, res, next) => {
-  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  const appUrlOrigin = (() => {
-    try {
-      return process.env.APP_URL ? new URL(process.env.APP_URL).origin : '';
-    } catch {
-      return '';
-    }
-  })();
-
-  return cors({
-    origin(origin, callback) {
-      if (!origin) return callback(null, true);
-      try {
-        const parsed = new URL(origin);
-        const matchesHost = Boolean(hostHeader && parsed.host.toLowerCase() === hostHeader);
-        const matchesAppUrl = Boolean(appUrlOrigin && parsed.origin === appUrlOrigin);
-        const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
-        return callback(null, matchesHost || matchesAppUrl || isLocal);
-      } catch {
-        return callback(null, false);
-      }
-    },
-    credentials: true,
-  })(req, res, next);
-});
+app.use(cors());
 // Cho phép payload JSON lớn đến 50MB (đáp ứng ảnh thẻ dạng base64 khi import/chụp ảnh)
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -70,21 +41,23 @@ const setNoCacheHeaders = (res, filePath) => {
 
 // Static files (Templates & Assets)
 app.use(express.static(path.join(__dirname, '..', 'public'), { setHeaders: setNoCacheHeaders }));
+app.use(express.static(path.join(__dirname, '..', 'dist'), { setHeaders: setNoCacheHeaders }));
 
-// Health check (lazy DB check only on incoming request, never at startup)
-app.get('/api/health', async (_req, res) => {
+// Health check
+app.get('/api/health', async (req, res) => {
   try {
     const dbTest = await pool.query('SELECT NOW() AS now');
     res.json({
       status: 'ok',
-      dbTime: dbTest.rows[0]?.now || new Date().toISOString(),
+      database: 'connected',
+      dbTime: dbTest.rows[0].now,
       timestamp: new Date().toISOString(),
     });
   } catch (err) {
-    console.error('[Health] Database check failed:', err);
-    res.status(503).json({
+    res.status(500).json({
       status: 'error',
-      error: 'Service temporarily unavailable.',
+      database: 'disconnected',
+      error: err.message,
     });
   }
 });
@@ -92,34 +65,33 @@ app.get('/api/health', async (_req, res) => {
 // API Routes
 app.use('/api', apiRouter);
 
+// SPA Fallback: Trả về index.html cho các route phía frontend (React SPA)
+// Luôn cấm cache index.html để đảm bảo trình duyệt luôn tải file JavaScript / CSS mới nhất sau mỗi bản cập nhật
+app.get('*', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Surrogate-Control', 'no-store');
+  res.sendFile(path.join(__dirname, '..', 'dist', 'index.html'));
+});
+
+// Khởi chạy server và kết nối Database
 async function startServer() {
   try {
-    if (isProd) {
-      app.use(express.static(path.join(__dirname, '..', 'dist'), { setHeaders: setNoCacheHeaders }));
-      app.get('*', (_req, res) => {
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
-        res.setHeader('Pragma', 'no-cache');
-        res.setHeader('Expires', '0');
-        res.setHeader('Surrogate-Control', 'no-store');
-        res.sendFile(path.join(__dirname, '..', 'dist', 'index.html'));
-      });
-    } else {
-      const { createServer: createViteServer } = await import('vite');
-      const vite = await createViteServer({
-        server: {
-          middlewareMode: true,
-          hmr: process.env.DISABLE_HMR !== 'true',
-        },
-        appType: 'spa',
-      });
-      app.use(vite.middlewares);
-    }
+    console.log('[Server] Đang kết nối PostgreSQL và khởi tạo bảng...');
+    await initTables();
+    await syncDueAppointmentDecisions();
+    console.log('[Server] Kết nối PostgreSQL thành công!');
 
     app.listen(PORT, '0.0.0.0', () => {
-      console.log(`[VietSun HRM] Running at: http://0.0.0.0:${PORT}`);
+      console.log(`=======================================================`);
+      console.log(`[Backend Server] Chạy tại: http://localhost:${PORT}`);
+      console.log(`[PostgreSQL DB] Đã sẵn sàng phục vụ dữ liệu`);
+      console.log(`=======================================================`);
     });
   } catch (err) {
-    console.error('[Server] Lỗi khởi động server:', err);
+    console.error('[Server] Không thể khởi động do lỗi cơ sở dữ liệu:');
+    console.error(err);
     process.exit(1);
   }
 }

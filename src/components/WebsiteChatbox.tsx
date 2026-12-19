@@ -14,6 +14,13 @@ import {
   AlertCircle,
   FileSpreadsheet,
   Download,
+  Upload,
+  RefreshCw,
+  Database,
+  Maximize2,
+  Eye,
+  Filter,
+  HelpCircle,
 } from 'lucide-react';
 import { ActiveTab } from '../types';
 import { TAB_TITLES } from '../utils/navigation';
@@ -36,6 +43,57 @@ interface ChatExport {
   filename: string;
 }
 
+interface UnderstoodFilter {
+  column: string;
+  actualColumn?: string;
+  operator: string;
+  value: string;
+}
+
+interface ClarificationOption {
+  index: number;
+  column: string;
+  displayName: string;
+  description?: string;
+  sampleValues?: string[];
+  sheetName?: string;
+  fileName?: string;
+}
+
+interface ChatTableData {
+  fileName: string;
+  sheetName: string;
+  mode: 'rows' | 'aggregate';
+  totalMatched: number;
+  columns: { key: string; label: string; dataType: string }[];
+  rows: Record<string, unknown>[];
+}
+
+interface ExcelDatasetSummary {
+  id: string;
+  originalName: string;
+  sourceType: string;
+  totalSheets: number;
+  totalRows: number;
+  indexedAt: string;
+}
+
+interface ExcelSheetSummary {
+  sheetId: string;
+  datasetId: string;
+  fileName: string;
+  sheetName: string;
+  rowCount: number;
+  duplicateCount: number;
+  columnCount: number;
+  columns: {
+    actualColumn: string;
+    displayName: string;
+    dataType: string;
+    sampleValues: string[];
+  }[];
+}
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -43,6 +101,13 @@ interface ChatMessage {
   metrics?: ChatMetric[];
   actions?: ChatAction[];
   exports?: ChatExport[];
+  understoodFilters?: UnderstoodFilter[];
+  clarification?: {
+    type: string;
+    options: ClarificationOption[];
+    userPhrase?: string;
+  };
+  tableData?: ChatTableData;
   source?: string;
   timestamp: string;
 }
@@ -116,12 +181,23 @@ function MessageContent({ content }: { content: string }) {
 
 export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNavigate }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showExcelSources, setShowExcelSources] = useState(false);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [interactionId, setInteractionId] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState(() => `xl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [excelDatasets, setExcelDatasets] = useState<ExcelDatasetSummary[]>([]);
+  const [excelSheets, setExcelSheets] = useState<ExcelSheetSummary[]>([]);
+  const [syncingExcel, setSyncingExcel] = useState(false);
+  const [uploadingExcel, setUploadingExcel] = useState(false);
+  const [excelNotice, setExcelNotice] = useState('');
+  const [detailRow, setDetailRow] = useState<{ title: string; row: Record<string, unknown>; columns: { key: string; label: string }[] } | null>(null);
 
   const [aiConfig, setAiConfig] = useState<AiConfigState | null>(null);
   const [providerInput, setProviderInput] = useState<'gemini' | 'ollama'>('gemini');
@@ -160,15 +236,29 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
     }
   };
 
+  const loadExcelDatasets = async () => {
+    try {
+      const res = await apiFetch(`${API_BASE}/assistant/excel/datasets`);
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setExcelDatasets(json.datasets || []);
+        setExcelSheets(json.sheets || []);
+      }
+    } catch {
+      // ignore initial fetch error
+    }
+  };
+
   useEffect(() => {
     if (isOpen) {
       void loadConfig();
+      void loadExcelDatasets();
       listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-      if (!showSettings) {
+      if (!showSettings && !showExcelSources) {
         setTimeout(() => inputRef.current?.focus(), 80);
       }
     }
-  }, [isOpen, showSettings]);
+  }, [isOpen, showSettings, showExcelSources]);
 
   useEffect(() => {
     if (isOpen && !showSettings) {
@@ -223,7 +313,54 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
     return () => clearInterval(timer);
   }, [isLoading]);
 
-  const sendMessage = async (text: string) => {
+  const handleSyncExcel = async () => {
+    setSyncingExcel(true);
+    setExcelNotice('');
+    try {
+      const res = await apiFetch(`${API_BASE}/assistant/excel/sync`, { method: 'POST' });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Lỗi đồng bộ file Excel.');
+      await loadExcelDatasets();
+      setExcelNotice(`Đã đồng bộ ${json.synced?.length || 0} file Excel vào Data Dictionary.`);
+    } catch (err) {
+      setExcelNotice(err instanceof Error ? err.message : 'Lỗi đồng bộ.');
+    } finally {
+      setSyncingExcel(false);
+    }
+  };
+
+  const handleUploadExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingExcel(true);
+    setExcelNotice('');
+    try {
+      const reader = new FileReader();
+      const base64: string = await new Promise((resolve, reject) => {
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Không đọc được file.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await apiFetch(`${API_BASE}/assistant/excel/upload`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileName: file.name, fileBase64: base64 }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) throw new Error(json.error || 'Lỗi tải lên file Excel.');
+      await loadExcelDatasets();
+      setExcelNotice(
+        `Đã nạp "${json.dataset?.originalName}" (${json.dataset?.totalSheets} sheet, ${json.dataset?.totalRows} dòng).`
+      );
+    } catch (err) {
+      setExcelNotice(err instanceof Error ? err.message : 'Lỗi upload Excel.');
+    } finally {
+      setUploadingExcel(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const sendMessage = async (text: string, clarificationChoice?: string) => {
     const trimmed = text.trim();
     if (!trimmed || isLoading) return;
 
@@ -250,6 +387,8 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
         body: JSON.stringify({
           message: trimmed,
           activeTab,
+          sessionId,
+          clarificationChoice,
           previousInteractionId: interactionId,
         }),
       });
@@ -269,6 +408,9 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
         metrics: Array.isArray(json.metrics) ? json.metrics : undefined,
         actions: Array.isArray(json.actions) ? json.actions : undefined,
         exports: Array.isArray(json.exports) ? json.exports : undefined,
+        understoodFilters: Array.isArray(json.understoodFilters) ? json.understoodFilters : undefined,
+        clarification: json.clarification || undefined,
+        tableData: json.tableData || undefined,
         source: json.source,
         timestamp: json.timestamp || new Date().toISOString(),
       };
@@ -341,11 +483,12 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
 
   const handleReset = () => {
     setInteractionId(null);
+    setSessionId(`xl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     setMessages([
       {
         id: `welcome_${Date.now()}`,
         role: 'assistant',
-        content: 'Đã làm mới cuộc trò chuyện. Bạn muốn phân tích thông tin gì trên website?',
+        content: 'Đã làm mới cuộc trò chuyện. Bạn có thể hỏi về dữ liệu Excel hoặc tình hình nhân sự trên website.',
         timestamp: new Date().toISOString(),
       },
     ]);
@@ -366,7 +509,13 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
   return (
     <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3 print:hidden">
       {isOpen && (
-        <div className="w-[calc(100vw-2rem)] sm:w-[420px] h-[570px] max-h-[84vh] bg-white rounded-2xl shadow-2xl border border-slate-200/90 flex flex-col overflow-hidden">
+        <div
+          className={`bg-white rounded-2xl shadow-2xl border border-slate-200/90 flex flex-col overflow-hidden transition-all duration-200 ${
+            isExpanded
+              ? 'w-[calc(100vw-2rem)] sm:w-[760px] h-[680px] max-h-[88vh]'
+              : 'w-[calc(100vw-2rem)] sm:w-[440px] h-[590px] max-h-[84vh]'
+          }`}
+        >
           {/* Header */}
           <div className="bg-gradient-to-r from-emerald-600 to-teal-700 text-white px-4 py-3 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -394,7 +543,36 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
             <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                onClick={() => setShowSettings((prev) => !prev)}
+                onClick={() => {
+                  setShowExcelSources((prev) => !prev);
+                  setShowSettings(false);
+                }}
+                title="Nguồn dữ liệu Excel & Data Dictionary"
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer relative ${
+                  showExcelSources ? 'bg-white/25 text-white' : 'hover:bg-white/15 text-emerald-50'
+                }`}
+              >
+                <Database className="w-4 h-4" />
+                {excelDatasets.length > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 px-1 rounded-full bg-amber-400 text-slate-900 text-[9px] font-bold leading-tight">
+                    {excelDatasets.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsExpanded((prev) => !prev)}
+                title={isExpanded ? 'Thu nhỏ khung chat' : 'Mở rộng khung chat để xem bảng'}
+                className="p-1.5 rounded-lg hover:bg-white/15 text-emerald-50 transition-colors cursor-pointer hidden sm:inline-flex"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSettings((prev) => !prev);
+                  setShowExcelSources(false);
+                }}
                 title="Cấu hình AI (Gemini / Ollama)"
                 className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                   showSettings ? 'bg-white/25 text-white' : 'hover:bg-white/15 text-emerald-50'
@@ -429,7 +607,95 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
             </div>
           </div>
 
-          {showSettings ? (
+          {showExcelSources ? (
+            <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-800">Kho dữ liệu Excel & Data Dictionary</h4>
+                  <p className="text-[11px] text-slate-500">
+                    Tải lên file .xlsx/.xls/.csv hoặc đồng bộ file đã import trong hệ thống.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowExcelSources(false)}
+                  className="text-xs px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Quay lại Chat
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={handleUploadExcel}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingExcel}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                >
+                  {uploadingExcel ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  Tải lên Excel
+                </button>
+                <button
+                  type="button"
+                  disabled={syncingExcel}
+                  onClick={() => void handleSyncExcel()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-100 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncingExcel ? 'animate-spin' : ''}`} />
+                  Đồng bộ từ hệ thống
+                </button>
+              </div>
+
+              {excelNotice && (
+                <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs">
+                  {excelNotice}
+                </div>
+              )}
+
+              {excelSheets.length === 0 ? (
+                <div className="p-4 rounded-xl bg-white border border-slate-200 text-center text-xs text-slate-500">
+                  Chưa có file Excel nào được lập chỉ mục. Hãy bấm "Tải lên Excel" hoặc "Đồng bộ từ hệ thống".
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {excelSheets.map((sh) => (
+                    <div key={sh.sheetId} className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-800 truncate">
+                            {sh.fileName} — <span className="text-emerald-700">{sh.sheetName}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {sh.rowCount.toLocaleString('vi-VN')} dòng · {sh.columnCount} cột
+                            {sh.duplicateCount > 0 ? ` · ${sh.duplicateCount} dòng trùng` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {sh.columns.slice(0, 12).map((col) => (
+                          <span
+                            key={col.actualColumn}
+                            title={`Cột gốc: ${col.actualColumn} (${col.dataType}) | Mẫu: ${(col.sampleValues || []).join(', ')}`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] border border-slate-200"
+                          >
+                            <span className="font-medium">{col.displayName}</span>
+                            <span className="text-slate-400">({col.dataType})</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : showSettings ? (
             <form onSubmit={handleSaveConfig} className="flex-1 overflow-y-auto p-4 space-y-4 bg-slate-50">
               <div>
                 <h4 className="text-sm font-semibold text-slate-800">Cấu hình AI Phân tích</h4>
@@ -592,6 +858,110 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
                         <>
                           <MessageContent content={msg.content} />
 
+                          {msg.understoodFilters && msg.understoodFilters.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1 items-center">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 mr-0.5">
+                                <Filter className="w-3 h-3 text-emerald-600" /> Đã hiểu:
+                              </span>
+                              {msg.understoodFilters.map((f, idx) => (
+                                <span
+                                  key={idx}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-medium"
+                                >
+                                  {f.column} ({f.operator}): <strong>{f.value}</strong>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {msg.clarification && msg.clarification.options && msg.clarification.options.length > 0 && (
+                            <div className="mt-2.5 space-y-1.5">
+                              {msg.clarification.options.map((opt) => (
+                                <button
+                                  key={opt.column}
+                                  type="button"
+                                  disabled={isLoading}
+                                  onClick={() =>
+                                    void sendMessage(
+                                      `${opt.index}. ${opt.displayName}`,
+                                      opt.column
+                                    )
+                                  }
+                                  className="w-full text-left px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/70 hover:bg-amber-100/80 transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                                      <HelpCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                      {opt.index}. {opt.displayName}
+                                      <code className="text-[10px] text-slate-500 font-mono">
+                                        ({opt.column})
+                                      </code>
+                                    </span>
+                                  </div>
+                                  {opt.sampleValues && opt.sampleValues.length > 0 && (
+                                    <div className="text-[10px] text-slate-500 mt-0.5 pl-5 truncate">
+                                      Mẫu: {opt.sampleValues.join(' · ')}
+                                    </div>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {msg.tableData && msg.tableData.rows.length > 0 && (
+                            <div className="mt-2.5 border border-slate-200 rounded-xl overflow-hidden bg-white">
+                              <div className="px-2.5 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px] text-slate-600">
+                                <span className="font-medium truncate">
+                                  {msg.tableData.fileName} · {msg.tableData.sheetName}
+                                </span>
+                                <span className="shrink-0">
+                                  Hiển thị {msg.tableData.rows.length}/{msg.tableData.totalMatched}
+                                </span>
+                              </div>
+                              <div className="overflow-x-auto max-h-60">
+                                <table className="w-full text-[11px] text-left border-collapse">
+                                  <thead className="bg-slate-100 sticky top-0 text-slate-700">
+                                    <tr>
+                                      {msg.tableData.columns.slice(0, 6).map((col) => (
+                                        <th key={col.key} className="px-2 py-1.5 font-semibold border-b border-slate-200 whitespace-nowrap">
+                                          {col.label}
+                                        </th>
+                                      ))}
+                                      <th className="px-2 py-1.5 border-b border-slate-200 w-8" />
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {msg.tableData.rows.slice(0, 20).map((r, rIdx) => (
+                                      <tr key={rIdx} className="hover:bg-emerald-50/40">
+                                        {msg.tableData!.columns.slice(0, 6).map((col) => (
+                                          <td key={col.key} className="px-2 py-1.5 text-slate-700 max-w-[140px] truncate whitespace-nowrap">
+                                            {String(r[col.key] ?? '')}
+                                          </td>
+                                        ))}
+                                        <td className="px-1.5 py-1.5 text-right">
+                                          <button
+                                            type="button"
+                                            title="Xem chi tiết dòng"
+                                            onClick={() =>
+                                              setDetailRow({
+                                                title: `${msg.tableData!.fileName} (${msg.tableData!.sheetName})`,
+                                                row: r,
+                                                columns: msg.tableData!.columns,
+                                              })
+                                            }
+                                            className="p-1 rounded hover:bg-slate-200 text-slate-500 cursor-pointer"
+                                          >
+                                            <Eye className="w-3.5 h-3.5" />
+                                          </button>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          )}
+
                           {msg.metrics && msg.metrics.length > 0 && (
                             <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                               {msg.metrics.map((m, idx) => (
@@ -659,7 +1029,13 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
                   <div className="flex justify-start">
                     <div className="bg-white border border-slate-200 rounded-2xl rounded-bl-sm px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-slate-600 shadow-xs">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                      <span>AI đang phân tích... {elapsedSec > 0 ? `(${elapsedSec}s)` : ''}</span>
+                      <span>
+                        {elapsedSec < 2
+                          ? 'AI đang phân tích câu hỏi...'
+                          : elapsedSec < 5
+                            ? 'Đang đối chiếu Data Dictionary & tìm dữ liệu...'
+                            : `Đang truy vấn & tổng hợp kết quả... (${elapsedSec}s)`}
+                      </span>
                       <button
                         type="button"
                         onClick={handleCancelRequest}
@@ -698,6 +1074,36 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
               </form>
             </>
           )}
+        </div>
+      )}
+
+      {/* Row Detail Modal */}
+      {detailRow && (
+        <div className="fixed inset-0 z-[60] bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md max-h-[80vh] flex flex-col overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+              <div className="text-xs font-bold text-slate-800 truncate">
+                Chi tiết bản ghi — {detailRow.title}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailRow(null)}
+                className="p-1 rounded-lg hover:bg-slate-200 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 overflow-y-auto space-y-2 text-xs">
+              {detailRow.columns.map((col) => (
+                <div key={col.key} className="flex justify-between gap-3 py-1.5 border-b border-slate-100">
+                  <span className="font-semibold text-slate-600 shrink-0">{col.label}:</span>
+                  <span className="text-slate-800 text-right break-words">
+                    {String(detailRow.row[col.key] ?? '—')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
 

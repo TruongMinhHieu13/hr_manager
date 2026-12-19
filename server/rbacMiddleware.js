@@ -1,7 +1,5 @@
 import crypto from 'crypto';
 import { pool } from './db.js';
-import { adminAuth } from '../src/lib/firebase-admin.ts';
-import { getOrCreateUser } from '../src/db/users.ts';
 
 export const SESSION_TTL_HOURS = 12;
 export const REMEMBER_SESSION_TTL_DAYS = 30;
@@ -195,61 +193,17 @@ export async function loadUserContext(userId) {
   };
 }
 
-export const SESSION_COOKIE_NAME = 'vietsun_session';
-
-function parseCookies(cookieHeader) {
-  const out = {};
-  if (!cookieHeader || typeof cookieHeader !== 'string') return out;
-  for (const part of cookieHeader.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx <= 0) continue;
-    const key = part.slice(0, idx).trim();
-    const val = part.slice(idx + 1).trim();
-    if (!key) continue;
-    try {
-      out[key] = decodeURIComponent(val);
-    } catch {
-      out[key] = val;
-    }
-  }
-  return out;
-}
-
-function isSameOriginOrCustomHeader(req) {
-  if (String(req.headers['x-requested-with'] || '').toLowerCase() === 'xmlhttprequest') {
-    return true;
-  }
-  const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
-    .split(',')[0]
-    .trim()
-    .toLowerCase();
-  if (!expectedHost) return false;
-  const originHeader = req.headers.origin || req.headers.referer;
-  if (!originHeader || typeof originHeader !== 'string') return false;
-  try {
-    return new URL(originHeader).host.toLowerCase() === expectedHost;
-  } catch {
-    return false;
-  }
-}
-
 /**
- * Middleware xác thực Firebase ID token, Bearer token hoặc HttpOnly session cookie.
+ * Middleware xác thực token phiên đăng nhập.
  */
 export async function authenticate(req, res, next) {
   try {
     const authHeader = req.headers.authorization || '';
     let token = '';
-    let authSource = '';
     if (authHeader.startsWith('Bearer ')) {
       token = authHeader.slice(7).trim();
-      authSource = 'bearer';
-    } else {
-      const cookies = parseCookies(req.headers.cookie);
-      if (cookies[SESSION_COOKIE_NAME]) {
-        token = cookies[SESSION_COOKIE_NAME].trim();
-        authSource = 'cookie';
-      }
+    } else if (typeof req.query?.token === 'string' && req.query.token.trim()) {
+      token = req.query.token.trim();
     }
 
     if (!token) {
@@ -260,59 +214,6 @@ export async function authenticate(req, res, next) {
       });
     }
 
-    const method = (req.method || 'GET').toUpperCase();
-    if (authSource === 'cookie' && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-      if (!isSameOriginOrCustomHeader(req)) {
-        return res.status(403).json({
-          success: false,
-          code: 'CSRF_CHECK_FAILED',
-          error: 'Yêu cầu không hợp lệ (CSRF validation failed).',
-        });
-      }
-    }
-
-    // 1. Firebase ID Token (JWT format with dots)
-    if (token.includes('.')) {
-      let decoded;
-      try {
-        decoded = await adminAuth.verifyIdToken(token);
-      } catch (verifyErr) {
-        console.error('Error verifying Firebase ID token:', verifyErr);
-        return res.status(401).json({
-          success: false,
-          code: 'INVALID_FIREBASE_TOKEN',
-          error: 'Phiên đăng nhập Google không hợp lệ hoặc đã hết hạn. Vui lòng đăng nhập lại.',
-        });
-      }
-
-      const syncedUser = await getOrCreateUser(
-        decoded.uid,
-        decoded.email || '',
-        decoded.name || ''
-      );
-      const userContext = await loadUserContext(syncedUser.id);
-      if (!userContext) {
-        return res.status(401).json({
-          success: false,
-          code: 'USER_NOT_FOUND',
-          error: 'Tài khoản không tồn tại.',
-        });
-      }
-      if (userContext.status !== 'active') {
-        return res.status(403).json({
-          success: false,
-          code: 'ACCOUNT_LOCKED',
-          error: 'Tài khoản của bạn đã bị khóa hoặc ngừng hoạt động.',
-        });
-      }
-
-      req.user = userContext;
-      req.firebaseUser = decoded;
-      req.sessionId = null;
-      return next();
-    }
-
-    // 2. Internal user_sessions Bearer token
     const tokenHash = hashToken(token);
     const sessRes = await pool.query(
       `SELECT s.id AS "sessionId", s.user_id AS "userId", s.expires_at AS "expiresAt",
@@ -340,6 +241,7 @@ export async function authenticate(req, res, next) {
       });
     }
 
+    // Tự động gia hạn trượt (sliding expiration) cho phiên có "Ghi nhớ đăng nhập"
     if (session.rememberMe) {
       const rememberTtlMs = REMEMBER_SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
       const renewThresholdMs = (REMEMBER_SESSION_TTL_DAYS - REMEMBER_SESSION_RENEW_WINDOW_DAYS) * 24 * 60 * 60 * 1000;

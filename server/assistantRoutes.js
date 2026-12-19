@@ -3,6 +3,18 @@ import { GoogleGenAI } from '@google/genai';
 import ExcelJS from 'exceljs';
 import { pool } from './db.js';
 import { filterSensitiveEmployeeFields, hasPermission } from './rbacMiddleware.js';
+import {
+  indexExcelFile,
+  saveUploadedExcelBuffer,
+  syncAllExcelSources,
+} from './excelAssistant/excelIndexer.js';
+import {
+  exportQueryPlanToExcelBuffer,
+  getChatSession,
+  handleExcelAssistantTurn,
+  loadDataDictionaryCatalog,
+  shouldRouteToExcel,
+} from './excelAssistant/queryEngine.js';
 
 const router = express.Router();
 
@@ -872,6 +884,9 @@ router.post('/assistant/chat', async (req, res) => {
   try {
     const message = String(req.body?.message || '').trim();
     const activeTab = String(req.body?.activeTab || 'dashboard').trim();
+    const sessionId = String(req.body?.sessionId || `sess_${req.user?.id || 'anon'}`).trim();
+    const mode = String(req.body?.mode || 'auto').trim();
+    const clarificationChoice = req.body?.clarificationChoice ? String(req.body.clarificationChoice) : null;
     const previousInteractionId = req.body?.previousInteractionId
       ? String(req.body.previousInteractionId)
       : null;
@@ -884,6 +899,26 @@ router.post('/assistant/chat', async (req, res) => {
     }
 
     const aiCfg = await getAiSettings();
+
+    // Check if request should be handled by Excel Data Assistant
+    if (mode !== 'hrm') {
+      const [catalog, session] = await Promise.all([
+        loadDataDictionaryCatalog(),
+        getChatSession(sessionId),
+      ]);
+      if (shouldRouteToExcel({ message, catalog, session, mode })) {
+        const excelResult = await handleExcelAssistantTurn({
+          message,
+          sessionId,
+          userId: String(req.user?.id || ''),
+          aiConfig: aiCfg,
+          clarificationChoice,
+        });
+        if (excelResult.handled) {
+          return res.json({ success: true, ...excelResult, timestamp: new Date().toISOString() });
+        }
+      }
+    }
 
     if (aiCfg.provider === 'gemini' && aiCfg.geminiApiKey) {
       const result = await runGeminiAssistant({
@@ -1139,6 +1174,131 @@ router.get('/assistant/export', async (req, res) => {
   } catch (err) {
     console.error('[Assistant] Lỗi xuất Excel:', err);
     return res.status(500).json({ success: false, error: 'Không thể xuất file Excel.' });
+  }
+});
+
+/**
+ * GET /api/assistant/excel/datasets
+ * Danh sách các file/sheet Excel đã lập chỉ mục và Data Dictionary
+ */
+router.get('/assistant/excel/datasets', async (req, res) => {
+  try {
+    const catalog = await loadDataDictionaryCatalog();
+    const datasetsRes = await pool.query(`
+      SELECT id, original_name AS "originalName", source_type AS "sourceType",
+             file_size AS "fileSize", total_sheets AS "totalSheets", total_rows AS "totalRows",
+             status, indexed_by AS "indexedBy", indexed_at AS "indexedAt"
+      FROM excel_datasets
+      ORDER BY indexed_at DESC
+      LIMIT 100
+    `);
+
+    const sheetsWithDict = catalog.sheets.map((s) => ({
+      ...s,
+      columns: (catalog.dictBySheet.get(s.sheetId) || []).map((c) => ({
+        actualColumn: c.actualColumn,
+        displayName: c.displayName,
+        description: c.description,
+        dataType: c.dataType,
+        sampleValues: c.sampleValues,
+        synonyms: c.synonyms,
+        relatedColumns: c.relatedColumns,
+        nullCount: c.nullCount,
+        distinctCount: c.distinctCount,
+      })),
+    }));
+
+    return res.json({
+      success: true,
+      datasets: datasetsRes.rows,
+      sheets: sheetsWithDict,
+    });
+  } catch (err) {
+    console.error('[ExcelAssistant] Lỗi tải datasets:', err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/assistant/excel/sync
+ * Quét và lập chỉ mục các file Excel từ storage/imports và storage/excel_assistant
+ */
+router.post('/assistant/excel/sync', async (req, res) => {
+  try {
+    const aiCfg = await getAiSettings();
+    const synced = await syncAllExcelSources({
+      aiConfig: aiCfg,
+      indexedBy: req.user?.username || 'user',
+    });
+    return res.json({ success: true, synced });
+  } catch (err) {
+    console.error('[ExcelAssistant] Lỗi đồng bộ Excel:', err);
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/assistant/excel/upload
+ * Tải lên file Excel trực tiếp từ Chatbox để lập chỉ mục vào Data Dictionary
+ */
+router.post('/assistant/excel/upload', async (req, res) => {
+  try {
+    const fileName = String(req.body?.fileName || 'data.xlsx').trim();
+    const fileBase64 = String(req.body?.fileBase64 || '');
+    if (!fileBase64) {
+      return res.status(400).json({ success: false, error: 'Thiếu nội dung file Excel.' });
+    }
+    const commaIdx = fileBase64.indexOf(',');
+    const rawB64 = commaIdx !== -1 && fileBase64.startsWith('data:') ? fileBase64.slice(commaIdx + 1) : fileBase64;
+    const buffer = Buffer.from(rawB64, 'base64');
+
+    const saved = saveUploadedExcelBuffer({ buffer, originalFileName: fileName });
+    const aiCfg = await getAiSettings();
+    const indexed = await indexExcelFile({
+      filePath: saved.filePath,
+      originalName: saved.originalName,
+      sourceType: 'assistant_upload',
+      indexedBy: req.user?.username || 'user',
+      aiConfig: aiCfg,
+      forceReindex: true,
+    });
+
+    return res.json({ success: true, dataset: indexed });
+  } catch (err) {
+    console.error('[ExcelAssistant] Lỗi upload Excel:', err);
+    return res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * DELETE /api/assistant/excel/datasets/:id
+ */
+router.delete('/assistant/excel/datasets/:id', async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    await pool.query(`DELETE FROM excel_datasets WHERE id = $1`, [id]);
+    return res.json({ success: true });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * GET /api/assistant/excel/export/:exportId
+ * Xuất đúng tập dữ liệu đã lọc từ truy vấn Excel
+ */
+router.get('/assistant/excel/export/:exportId', async (req, res) => {
+  try {
+    const exportId = String(req.params.exportId || '').trim();
+    const { buffer, filename } = await exportQueryPlanToExcelBuffer(exportId);
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(Buffer.from(buffer));
+  } catch (err) {
+    return res.status(404).json({ success: false, error: err.message });
   }
 });
 

@@ -1,4 +1,3 @@
-import { apiFetch } from './auth/fetchInterceptor';
 import {
   AppSettings,
   CardTemplate,
@@ -68,14 +67,14 @@ export interface VietSunSyncPreview {
 }
 
 export const api = {
-  async getWorkspace(){let e=await apiFetch(`${API_BASE}/workspace`);if(!e.ok)throw Error(`HTTP Error: ${e.status}`);let t=await e.json();if(!t.success)throw Error(t.error||`Lỗi tải workspace`);return t.data},
+  async getWorkspace(){let e=await fetch(`${API_BASE}/workspace`);if(!e.ok)throw Error(`HTTP Error: ${e.status}`);let t=await e.json();if(!t.success)throw Error(t.error||`Lỗi tải workspace`);return t.data},
 
-  async saveEmployee(e){let t=await(await apiFetch(`${API_BASE}/employees`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu nhân viên`);return t.employee},
+  async saveEmployee(e){let t=await(await fetch(`${API_BASE}/employees`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu nhân viên`);return t.employee},
 
-  async updateEmployee(e,t){let n=await(await apiFetch(`${API_BASE}/employees/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify(t)})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật nhân viên`);return n.employee},
+  async updateEmployee(e,t){let n=await(await fetch(`${API_BASE}/employees/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify(t)})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật nhân viên`);return n.employee},
 
   async getContracts(): Promise<ContractRecord[]> {
-    const res = await apiFetch(`${API_BASE}/contracts`);
+    const res = await fetch(`${API_BASE}/contracts`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || `Lỗi tải danh sách hợp đồng đã tạo (HTTP ${res.status})`);
@@ -87,7 +86,7 @@ export const api = {
     id: string,
     updates: Partial<ContractRecord>
   ): Promise<{ success: boolean; contract: ContractRecord; employee?: Employee | null }> {
-    const res = await apiFetch(`${API_BASE}/contracts/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${API_BASE}/contracts/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updates),
@@ -100,7 +99,7 @@ export const api = {
   },
 
   async deleteContract(id: string): Promise<void> {
-    const res = await apiFetch(`${API_BASE}/contracts/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${API_BASE}/contracts/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     });
     const json = await res.json();
@@ -109,18 +108,18 @@ export const api = {
     }
   },
 
-  async getContractHistory(e){let t=await apiFetch(`${API_BASE}/contracts/${encodeURIComponent(e)}/history`),n=await t.json();if(!t.ok||!n.success)throw Error(n.error||`Lỗi tải lịch sử hợp đồng`);return n.contracts||[]},
+  async getContractHistory(e){let t=await fetch(`${API_BASE}/contracts/${encodeURIComponent(e)}/history`),n=await t.json();if(!t.ok||!n.success)throw Error(n.error||`Lỗi tải lịch sử hợp đồng`);return n.contracts||[]},
 
-  async getNextContractNumber(e=1){try{let t=await(await apiFetch(`${API_BASE}/contracts/next-number?count=${e}`)).json();return{nextContractNumber:t.nextContractNumber||`1080`,numbers:Array.isArray(t.numbers)?t.numbers:[t.nextContractNumber||`1080`]}}catch{return{nextContractNumber:`1080`,numbers:[`1080`]}}},
+  async getNextContractNumber(e=1){try{let t=await(await fetch(`${API_BASE}/contracts/next-number?count=${e}`)).json();return{nextContractNumber:t.nextContractNumber||`1080`,numbers:Array.isArray(t.numbers)?t.numbers:[t.nextContractNumber||`1080`]}}catch{return{nextContractNumber:`1080`,numbers:[`1080`]}}},
 
-  async allocateContractNumbers(e){let t=await apiFetch(`${API_BASE}/contracts/allocate-numbers`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)}),n=await t.json();if(!t.ok||!n.success)throw Error(n.error||`Lỗi cấp số hợp đồng (HTTP ${t.status})`);return n},
+  async allocateContractNumbers(e){let t=await fetch(`${API_BASE}/contracts/allocate-numbers`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)}),n=await t.json();if(!t.ok||!n.success)throw Error(n.error||`Lỗi cấp số hợp đồng (HTTP ${t.status})`);return n},
 
   async toggleContractSigned(payload: {
     employeeIds: string[];
     isSigned: boolean;
     signDate?: string;
   }): Promise<{ success: boolean; message?: string; updatedEmployees: Employee[] }> {
-    const res = await apiFetch(`${API_BASE}/contracts/toggle-signed`, {
+    const res = await fetch(`${API_BASE}/contracts/toggle-signed`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -132,7 +131,7 @@ export const api = {
     return json;
   },
 
-  async createContract(e){let t=await apiFetch(`${API_BASE}/contracts`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)}),n=await t.json();if(!t.ok||!n.success)throw Error(n.error||`Lỗi tạo hợp đồng mới`);return n},
+  async createContract(e){let t=await fetch(`${API_BASE}/contracts`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)}),n=await t.json();if(!t.ok||!n.success)throw Error(n.error||`Lỗi tạo hợp đồng mới`);return n},
 
   async renewContract(payload: RenewContractPayload): Promise<{
     success: boolean;
@@ -140,7 +139,7 @@ export const api = {
     contract?: ContractRecord;
     message?: string;
   }> {
-    const res = await apiFetch(`${API_BASE}/contracts/renew`, {
+    const res = await fetch(`${API_BASE}/contracts/renew`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -152,89 +151,91 @@ export const api = {
     return json;
   },
 
-  async updateProbationSalary(e,t,n){let r=typeof t==`string`?{luongThuViec:t,ghiChuHopDong:n}:t,i=await(await apiFetch(`${API_BASE}/employees/${e}/probation-salary`,{method:`PATCH`,headers:{"Content-Type":`application/json`},body:JSON.stringify(r)})).json();if(!i.success)throw Error(i.error||`Lỗi cập nhật lương thử việc`);return i.employee},
+  async updateProbationSalary(e,t,n){let r=typeof t==`string`?{luongThuViec:t,ghiChuHopDong:n}:t,i=await(await fetch(`${API_BASE}/employees/${e}/probation-salary`,{method:`PATCH`,headers:{"Content-Type":`application/json`},body:JSON.stringify(r)})).json();if(!i.success)throw Error(i.error||`Lỗi cập nhật lương thử việc`);return i.employee},
 
-  async batchUpdateProbationSalary(e,t){let n=await(await apiFetch(`${API_BASE}/employees/batch-probation-salary`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({ids:e,luongThuViec:t})})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật lương thử việc hàng loạt`);return n.employees},
+  async batchUpdateProbationSalary(e,t){let n=await(await fetch(`${API_BASE}/employees/batch-probation-salary`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({ids:e,luongThuViec:t})})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật lương thử việc hàng loạt`);return n.employees},
 
-  async batchUpdateSalaryRanks(e,t){let n=await(await apiFetch(`${API_BASE}/employees/batch-update-salary-ranks`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({items:e,contractType:t})})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật Lương / Bậc / Ngạch hàng loạt`);return n},
+  async batchUpdateSalaryRanks(e,t){let n=await(await fetch(`${API_BASE}/employees/batch-update-salary-ranks`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({items:e,contractType:t})})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật Lương / Bậc / Ngạch hàng loạt`);return n},
 
-  async deleteEmployee(e){let t=await(await apiFetch(`${API_BASE}/employees/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa nhân viên`)},
+  async deleteEmployee(e){let t=await(await fetch(`${API_BASE}/employees/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa nhân viên`)},
 
-  async batchDeleteEmployees(e){let t=await(await apiFetch(`${API_BASE}/employees/batch-delete`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({ids:e})})).json();if(!t.success)throw Error(t.error||`Lỗi xóa nhiều nhân viên`)},
+  async batchDeleteEmployees(e){let t=await(await fetch(`${API_BASE}/employees/batch-delete`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({ids:e})})).json();if(!t.success)throw Error(t.error||`Lỗi xóa nhiều nhân viên`)},
 
-  async batchPrintEmployees(e){let t=await(await apiFetch(`${API_BASE}/employees/batch-print`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({ids:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật trạng thái in`)},
+  async batchPrintEmployees(e){let t=await(await fetch(`${API_BASE}/employees/batch-print`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({ids:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật trạng thái in`)},
 
-  async batchUpsertEmployees(e,t){let n=await(await apiFetch(`${API_BASE}/employees/batch-upsert`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({employees:e,importMode:t})})).json();if(!n.success)throw Error(n.error||`Lỗi import nhân viên`);return{importedCount:n.importedCount||0,updatedCount:n.updatedCount||0}},
+  async batchUpsertEmployees(e,t){let n=await(await fetch(`${API_BASE}/employees/batch-upsert`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({employees:e,importMode:t})})).json();if(!n.success)throw Error(n.error||`Lỗi import nhân viên`);return{importedCount:n.importedCount||0,updatedCount:n.updatedCount||0}},
 
-  async previewSyncVietSun(e){let t=e?`?apiUrl=${encodeURIComponent(e)}`:``,n=await apiFetch(`${API_BASE}/employees/sync-vietsun/preview${t}`);if(!n.ok)throw Error(`HTTP Error: ${n.status}`);let r=await n.json();if(!r.success)throw Error(r.error||`Lỗi đối soát dữ liệu API`);return r},
+  async previewSyncVietSun(e){let t=e?`?apiUrl=${encodeURIComponent(e)}`:``,n=await fetch(`${API_BASE}/employees/sync-vietsun/preview${t}`);if(!n.ok)throw Error(`HTTP Error: ${n.status}`);let r=await n.json();if(!r.success)throw Error(r.error||`Lỗi đối soát dữ liệu API`);return r},
 
-  async syncVietSunEmployees(e={}){let t=await apiFetch(`${API_BASE}/employees/sync-vietsun`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)});if(!t.ok)throw Error(`HTTP Error: ${t.status}`);let n=await t.json();if(!n.success)throw Error(n.error||`Lỗi đồng bộ API Việt Sun`);return n},
+  async syncVietSunEmployees(e={}){let t=await fetch(`${API_BASE}/employees/sync-vietsun`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)});if(!t.ok)throw Error(`HTTP Error: ${t.status}`);let n=await t.json();if(!n.success)throw Error(n.error||`Lỗi đồng bộ API Việt Sun`);return n},
 
-  async saveDivision(e){let t=await(await apiFetch(`${API_BASE}/divisions`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu Khối`);return t.division},
+  async saveDivision(e){let t=await(await fetch(`${API_BASE}/divisions`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu Khối`);return t.division},
 
-  async updateDivision(e,t){let n=await(await apiFetch(`${API_BASE}/divisions/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify(t)})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật Khối`);return n.division},
+  async updateDivision(e,t){let n=await(await fetch(`${API_BASE}/divisions/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify(t)})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật Khối`);return n.division},
 
-  async deleteDivision(e){let t=await(await apiFetch(`${API_BASE}/divisions/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa Khối`)},
+  async deleteDivision(e){let t=await(await fetch(`${API_BASE}/divisions/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa Khối`)},
 
-  async reorderDivisions(e){let t=await(await apiFetch(`${API_BASE}/divisions/reorder`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({orders:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật thứ tự Khối`)},
+  async reorderDivisions(e){let t=await(await fetch(`${API_BASE}/divisions/reorder`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({orders:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật thứ tự Khối`)},
 
-  async saveDepartment(e){let t=await(await apiFetch(`${API_BASE}/departments`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu Phòng ban`);return t.department},
+  async saveDepartment(e){let t=await(await fetch(`${API_BASE}/departments`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu Phòng ban`);return t.department},
 
-  async updateDepartment(e,t){let n=await(await apiFetch(`${API_BASE}/departments/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify(t)})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật Phòng ban`);return n.department},
+  async updateDepartment(e,t){let n=await(await fetch(`${API_BASE}/departments/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify(t)})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật Phòng ban`);return n.department},
 
-  async deleteDepartment(e){let t=await(await apiFetch(`${API_BASE}/departments/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa Phòng ban`)},
+  async deleteDepartment(e){let t=await(await fetch(`${API_BASE}/departments/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa Phòng ban`)},
 
-  async deleteAllDepartments(){let e=await(await apiFetch(`${API_BASE}/departments`,{method:`DELETE`})).json();if(!e.success)throw Error(e.error||`Lỗi xóa tất cả phòng ban`)},
+  async deleteAllDepartments(){let e=await(await fetch(`${API_BASE}/departments`,{method:`DELETE`})).json();if(!e.success)throw Error(e.error||`Lỗi xóa tất cả phòng ban`)},
 
-  async reorderDepartments(e){let t=await(await apiFetch(`${API_BASE}/departments/reorder`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({orders:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật thứ tự phòng ban`)},
+  async reorderDepartments(e){let t=await(await fetch(`${API_BASE}/departments/reorder`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({orders:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật thứ tự phòng ban`)},
 
-  async saveSubDepartment(e){let t=await(await apiFetch(`${API_BASE}/sub-departments`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu Phòng ban con`);return t.subDepartment},
+  async saveSubDepartment(e){let t=await(await fetch(`${API_BASE}/sub-departments`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu Phòng ban con`);return t.subDepartment},
 
-  async updateSubDepartment(e,t){let n=await(await apiFetch(`${API_BASE}/sub-departments/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify(t)})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật Phòng ban con`);return n.subDepartment},
+  async updateSubDepartment(e,t){let n=await(await fetch(`${API_BASE}/sub-departments/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify(t)})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật Phòng ban con`);return n.subDepartment},
 
-  async deleteSubDepartment(e){let t=await(await apiFetch(`${API_BASE}/sub-departments/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa Phòng ban con`)},
+  async deleteSubDepartment(e){let t=await(await fetch(`${API_BASE}/sub-departments/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa Phòng ban con`)},
 
-  async reorderSubDepartments(e){let t=await(await apiFetch(`${API_BASE}/sub-departments/reorder`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({orders:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật thứ tự phòng ban con`)},
+  async reorderSubDepartments(e){let t=await(await fetch(`${API_BASE}/sub-departments/reorder`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({orders:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật thứ tự phòng ban con`)},
 
-  async saveParentDepartment(e){let t=await(await apiFetch(`${API_BASE}/parent-departments`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu phòng ban cha`);return t.parentDepartment},
+  async saveParentDepartment(e){let t=await(await fetch(`${API_BASE}/parent-departments`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu phòng ban cha`);return t.parentDepartment},
 
-  async updateParentDepartment(e,t,n){let r=await(await apiFetch(`${API_BASE}/parent-departments/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({name:t,oldName:n})})).json();if(!r.success)throw Error(r.error||`Lỗi cập nhật phòng ban cha`);return r.parentDepartment},
+  async updateParentDepartment(e,t,n){let r=await(await fetch(`${API_BASE}/parent-departments/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({name:t,oldName:n})})).json();if(!r.success)throw Error(r.error||`Lỗi cập nhật phòng ban cha`);return r.parentDepartment},
 
-  async deleteParentDepartment(e){let t=await(await apiFetch(`${API_BASE}/parent-departments/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa phòng ban cha`)},
+  async deleteParentDepartment(e){let t=await(await fetch(`${API_BASE}/parent-departments/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa phòng ban cha`)},
 
-  async deleteAllParentDepartments(){let e=await(await apiFetch(`${API_BASE}/parent-departments`,{method:`DELETE`})).json();if(!e.success)throw Error(e.error||`Lỗi xóa tất cả phòng ban cha`)},
+  async deleteAllParentDepartments(){let e=await(await fetch(`${API_BASE}/parent-departments`,{method:`DELETE`})).json();if(!e.success)throw Error(e.error||`Lỗi xóa tất cả phòng ban cha`)},
 
-  async reorderParentDepartments(e){let t=await(await apiFetch(`${API_BASE}/parent-departments/reorder`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({orders:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật thứ tự phòng ban cha`)},
+  async reorderParentDepartments(e){let t=await(await fetch(`${API_BASE}/parent-departments/reorder`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify({orders:e})})).json();if(!t.success)throw Error(t.error||`Lỗi cập nhật thứ tự phòng ban cha`)},
 
-  async saveTemplate(e){let t=await(await apiFetch(`${API_BASE}/templates`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu mẫu thẻ`);return{id:t.id}},
+  async saveTemplate(e){let t=await(await fetch(`${API_BASE}/templates`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu mẫu thẻ`);return{id:t.id}},
 
-  async deleteTemplate(e){let t=await(await apiFetch(`${API_BASE}/templates/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa mẫu thẻ`)},
+  async deleteTemplate(e){let t=await(await fetch(`${API_BASE}/templates/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa mẫu thẻ`)},
 
-  async saveImportLog(e){let t=await(await apiFetch(`${API_BASE}/import-logs`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu nhật ký import`);return t.log},
+  async saveImportLog(e){let t=await(await fetch(`${API_BASE}/import-logs`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu nhật ký import`);return t.log},
 
-  async savePrintLog(e){let t=await(await apiFetch(`${API_BASE}/print-logs`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu nhật ký in`);return t.log},
+  async savePrintLog(e){let t=await(await fetch(`${API_BASE}/print-logs`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu nhật ký in`);return t.log},
 
-  async saveSettings(e){let t=await(await apiFetch(`${API_BASE}/settings`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu cài đặt`);return t.settings},
+  async saveSettings(e){let t=await(await fetch(`${API_BASE}/settings`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu cài đặt`);return t.settings},
 
-  async clearAllHistory(){let e=await(await apiFetch(`${API_BASE}/history/clear`,{method:`POST`,headers:{"Content-Type":`application/json`}})).json();if(!e.success)throw Error(e.error||`Lỗi xóa lịch sử`)},
+  async clearAllHistory(){let e=await(await fetch(`${API_BASE}/history/clear`,{method:`POST`,headers:{"Content-Type":`application/json`}})).json();if(!e.success)throw Error(e.error||`Lỗi xóa lịch sử`)},
 
-  async getDocumentTemplates(){let e=await(await apiFetch(`${API_BASE}/document-templates`)).json();if(!e.success)throw Error(e.error||`Lỗi tải danh sách mẫu văn bản`);return e.templates||[]},
+  async seedSampleEmployees(){let e=await(await fetch(`${API_BASE}/seed-sample-employees`,{method:`POST`,headers:{"Content-Type":`application/json`}})).json();if(!e.success)throw Error(e.error||`Lỗi nạp nhân viên mẫu`)},
 
-  async saveDocumentTemplate(e){let t=await(await apiFetch(`${API_BASE}/document-templates`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu mẫu văn bản`);return t.template},
+  async getDocumentTemplates(){let e=await(await fetch(`${API_BASE}/document-templates`)).json();if(!e.success)throw Error(e.error||`Lỗi tải danh sách mẫu văn bản`);return e.templates||[]},
 
-  async deleteDocumentTemplate(e){let t=await(await apiFetch(`${API_BASE}/document-templates/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa mẫu văn bản`)},
+  async saveDocumentTemplate(e){let t=await(await fetch(`${API_BASE}/document-templates`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu mẫu văn bản`);return t.template},
 
-  async parseDocxFile(e){let t=await(await apiFetch(`${API_BASE}/document-templates/parse-docx`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({fileBase64:e})})).json();if(!t.success)throw Error(t.error||`Lỗi đọc file Word`);return{contentHtml:t.contentHtml,rawText:t.rawText}},
+  async deleteDocumentTemplate(e){let t=await(await fetch(`${API_BASE}/document-templates/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa mẫu văn bản`)},
 
-  async getResignationApplications(){let e=await(await apiFetch(`${API_BASE}/resignation-applications`)).json();if(!e.success)throw Error(e.error||`Lỗi tải danh sách đơn nghỉ việc`);return e.applications||[]},
+  async parseDocxFile(e){let t=await(await fetch(`${API_BASE}/document-templates/parse-docx`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({fileBase64:e})})).json();if(!t.success)throw Error(t.error||`Lỗi đọc file Word`);return{contentHtml:t.contentHtml,rawText:t.rawText}},
 
-  async saveResignationApplication(e){let t=await(await apiFetch(`${API_BASE}/resignation-applications`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu đơn xin nghỉ việc`);return t.application},
+  async getResignationApplications(){let e=await(await fetch(`${API_BASE}/resignation-applications`)).json();if(!e.success)throw Error(e.error||`Lỗi tải danh sách đơn nghỉ việc`);return e.applications||[]},
 
-  async deleteResignationApplication(e){let t=await(await apiFetch(`${API_BASE}/resignation-applications/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa đơn xin nghỉ việc`);return t},
+  async saveResignationApplication(e){let t=await(await fetch(`${API_BASE}/resignation-applications`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu đơn xin nghỉ việc`);return t.application},
 
-  async restoreEmployeeStatus(e){let t=await(await apiFetch(`${API_BASE}/employees/restore-status`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi khôi phục trạng thái nhân viên`);return t},
+  async deleteResignationApplication(e){let t=await(await fetch(`${API_BASE}/resignation-applications/${e}`,{method:`DELETE`})).json();if(!t.success)throw Error(t.error||`Lỗi xóa đơn xin nghỉ việc`);return t},
 
-  async batchTerminateAndResign(e: Array<Record<string, unknown>>, mode: 'current' | 'pre_software' = 'current'){let t=await(await apiFetch(`${API_BASE}/employees/batch-terminate-and-resign`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({items:e,mode})})).json();if(!t.success)throw Error(t.error||`Lỗi xử lý import danh sách giảm`);return t;},
+  async restoreEmployeeStatus(e){let t=await(await fetch(`${API_BASE}/employees/restore-status`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi khôi phục trạng thái nhân viên`);return t},
+
+  async batchTerminateAndResign(e: Array<Record<string, unknown>>, mode: 'current' | 'pre_software' = 'current'){let t=await(await fetch(`${API_BASE}/employees/batch-terminate-and-resign`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({items:e,mode})})).json();if(!t.success)throw Error(t.error||`Lỗi xử lý import danh sách giảm`);return t;},
 
   // ===========================================================================
   // QUẢN LÝ BIẾN ĐỘNG NHÂN SỰ (THUYÊN CHUYỂN, BỔ NHIỆM, MIỄN NHIỆM, ĐIỀU ĐỘNG)
@@ -255,7 +256,7 @@ export const api = {
         if (v) qs.set(k, v);
       });
     }
-    const res = await apiFetch(`${API_BASE}/appointments${qs.toString() ? `?${qs.toString()}` : ''}`);
+    const res = await fetch(`${API_BASE}/appointments${qs.toString() ? `?${qs.toString()}` : ''}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi tải danh sách biến động nhân sự');
@@ -270,7 +271,7 @@ export const api = {
     payload: Record<string, unknown>,
     userRole: UserRole = 'admin'
   ): Promise<{ decision: AppointmentDecision; message: string }> {
-    const res = await apiFetch(`${API_BASE}/appointments`, {
+    const res = await fetch(`${API_BASE}/appointments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-user-role': userRole },
       body: JSON.stringify(payload),
@@ -287,7 +288,7 @@ export const api = {
     payload: Record<string, unknown>,
     userRole: UserRole = 'admin'
   ): Promise<{ decision: AppointmentDecision; message: string }> {
-    const res = await apiFetch(`${API_BASE}/appointments/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', 'x-user-role': userRole },
       body: JSON.stringify(payload),
@@ -303,7 +304,7 @@ export const api = {
     id: string,
     userRole: UserRole = 'admin'
   ): Promise<{ decision: AppointmentDecision; message: string }> {
-    const res = await apiFetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/submit`, {
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/submit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-user-role': userRole },
     });
@@ -319,7 +320,7 @@ export const api = {
     approverName = '',
     userRole: UserRole = 'admin'
   ): Promise<{ decision: AppointmentDecision; message: string }> {
-    const res = await apiFetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/approve`, {
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-user-role': userRole },
       body: JSON.stringify({ approverName }),
@@ -336,7 +337,7 @@ export const api = {
     cancelReason = '',
     userRole: UserRole = 'admin'
   ): Promise<{ decision: AppointmentDecision; message: string }> {
-    const res = await apiFetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/cancel`, {
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-user-role': userRole },
       body: JSON.stringify({ cancelReason }),
@@ -349,7 +350,7 @@ export const api = {
   },
 
   async deleteAppointment(id: string, userRole: UserRole = 'admin'): Promise<void> {
-    const res = await apiFetch(`${API_BASE}/appointments/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { 'x-user-role': userRole },
     });
@@ -360,7 +361,7 @@ export const api = {
   },
 
   async getMovementLogs(id: string): Promise<MovementLogItem[]> {
-    const res = await apiFetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/logs`);
+    const res = await fetch(`${API_BASE}/appointments/${encodeURIComponent(id)}/logs`);
     const json = await res.json();
     if (!res.ok || !json.success) return [];
     return json.logs || [];
@@ -375,7 +376,7 @@ export const api = {
     if (params?.employeeId) qs.set('employeeId', params.employeeId);
     if (params?.search) qs.set('search', params.search);
     if (params?.movementType) qs.set('movementType', params.movementType);
-    const res = await apiFetch(`${API_BASE}/appointments/position-histories${qs.toString() ? `?${qs.toString()}` : ''}`);
+    const res = await fetch(`${API_BASE}/appointments/position-histories${qs.toString() ? `?${qs.toString()}` : ''}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi tải lịch sử biến động');
@@ -389,7 +390,7 @@ export const api = {
     decisions: AppointmentDecision[];
     logs: MovementLogItem[];
   }> {
-    const res = await apiFetch(`${API_BASE}/appointments/by-employee/${encodeURIComponent(employeeId)}`);
+    const res = await fetch(`${API_BASE}/appointments/by-employee/${encodeURIComponent(employeeId)}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi tải lịch sử biến động nhân sự');
@@ -410,7 +411,7 @@ export const api = {
   // HỘI NHẬP NHÂN SỰ (ONBOARDING WAITLIST)
   // ===========================================================================
   async getOnboardingDocumentTypes(): Promise<OnboardingDocumentType[]> {
-    const res = await apiFetch(`${API_BASE}/onboarding/document-types`);
+    const res = await fetch(`${API_BASE}/onboarding/document-types`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi tải danh mục giấy tờ hội nhập');
@@ -420,7 +421,7 @@ export const api = {
 
   async checkOnboardingCccd(cccd: string, excludeId?: string): Promise<OnboardingCccdCheckResult> {
     const qs = excludeId ? `?excludeId=${encodeURIComponent(excludeId)}` : '';
-    const res = await apiFetch(`${API_BASE}/onboarding/check-cccd/${encodeURIComponent(cccd.trim())}${qs}`);
+    const res = await fetch(`${API_BASE}/onboarding/check-cccd/${encodeURIComponent(cccd.trim())}${qs}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi kiểm tra CCCD');
@@ -447,7 +448,7 @@ export const api = {
     if (params?.toDate) qs.set('toDate', params.toDate);
     if (params?.scheduleFilter) qs.set('scheduleFilter', params.scheduleFilter);
     if (params?.trainingPlanId) qs.set('trainingPlanId', params.trainingPlanId);
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates${qs.toString() ? `?${qs.toString()}` : ''}`);
+    const res = await fetch(`${API_BASE}/onboarding/candidates${qs.toString() ? `?${qs.toString()}` : ''}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi tải danh sách chờ hội nhập');
@@ -471,7 +472,7 @@ export const api = {
     callLogs: OnboardingCallLog[];
     statusLogs: OnboardingStatusLog[];
   }> {
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(id)}`);
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(id)}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi tải chi tiết hồ sơ ứng viên');
@@ -490,7 +491,7 @@ export const api = {
     },
     userRole: UserRole = 'admin'
   ): Promise<OnboardingCandidate> {
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates`, {
+    const res = await fetch(`${API_BASE}/onboarding/candidates`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -510,7 +511,7 @@ export const api = {
     payload: Partial<OnboardingCandidate> & { statusReason?: string },
     userRole: UserRole = 'admin'
   ): Promise<OnboardingCandidate> {
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -526,7 +527,7 @@ export const api = {
   },
 
   async deleteOnboardingCandidate(id: string, userRole: UserRole = 'admin'): Promise<void> {
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { 'x-user-role': userRole },
     });
@@ -551,7 +552,7 @@ export const api = {
     updatedBy?: string,
     userRole: UserRole = 'admin'
   ): Promise<{ docStatus: string; documents: OnboardingCandidateDocument[] }> {
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/documents`, {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/documents`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -586,7 +587,7 @@ export const api = {
     },
     userRole: UserRole = 'admin'
   ): Promise<{ candidate: OnboardingCandidate; callLogs: OnboardingCallLog[] }> {
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/call-logs`, {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/call-logs`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -610,7 +611,7 @@ export const api = {
     updatedBy?: string,
     userRole: UserRole = 'admin'
   ): Promise<OnboardingCandidate> {
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/schedule`, {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/schedule`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -632,7 +633,7 @@ export const api = {
     changedBy?: string,
     userRole: UserRole = 'admin'
   ): Promise<OnboardingCandidate> {
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/status`, {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/status`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -648,13 +649,13 @@ export const api = {
   },
 
   async getNextMsnv(): Promise<string> {
-    const res = await apiFetch(`${API_BASE}/onboarding/next-msnv`);
+    const res = await fetch(`${API_BASE}/onboarding/next-msnv`);
     const json = await res.json();
     return json.nextMsnv || '91001';
   },
 
   async getOnboardingHeadcountSummary(): Promise<Array<{ department: string; activeCount: number }>> {
-    const res = await apiFetch(`${API_BASE}/onboarding/headcount-summary`);
+    const res = await fetch(`${API_BASE}/onboarding/headcount-summary`);
     const json = await res.json();
     return json.headcount || [];
   },
@@ -681,7 +682,7 @@ export const api = {
     },
     userRole: UserRole = 'admin'
   ): Promise<{ candidate: OnboardingCandidate; employee: Employee; message: string }> {
-    const res = await apiFetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/convert`, {
+    const res = await fetch(`${API_BASE}/onboarding/candidates/${encodeURIComponent(candidateId)}/convert`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -706,7 +707,7 @@ export const api = {
     const qs = new URLSearchParams();
     if (params?.search) qs.set('search', params.search);
     if (params?.status) qs.set('status', params.status);
-    const res = await apiFetch(`${API_BASE}/training-plans${qs.toString() ? `?${qs.toString()}` : ''}`);
+    const res = await fetch(`${API_BASE}/training-plans${qs.toString() ? `?${qs.toString()}` : ''}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi tải danh sách kế hoạch đào tạo');
@@ -721,7 +722,7 @@ export const api = {
     plan: TrainingPlan;
     candidates: Array<OnboardingCandidate & { isCounted: boolean }>;
   }> {
-    const res = await apiFetch(`${API_BASE}/training-plans/${encodeURIComponent(id)}`);
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(id)}`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || 'Lỗi tải chi tiết kế hoạch đào tạo');
@@ -736,7 +737,7 @@ export const api = {
     payload: Partial<TrainingPlan>,
     userRole: UserRole = 'admin'
   ): Promise<TrainingPlan> {
-    const res = await apiFetch(`${API_BASE}/training-plans`, {
+    const res = await fetch(`${API_BASE}/training-plans`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -756,7 +757,7 @@ export const api = {
     payload: Partial<TrainingPlan>,
     userRole: UserRole = 'admin'
   ): Promise<TrainingPlan> {
-    const res = await apiFetch(`${API_BASE}/training-plans/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -772,7 +773,7 @@ export const api = {
   },
 
   async deleteTrainingPlan(id: string, userRole: UserRole = 'admin'): Promise<void> {
-    const res = await apiFetch(`${API_BASE}/training-plans/${encodeURIComponent(id)}`, {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { 'x-user-role': userRole },
     });
@@ -787,7 +788,7 @@ export const api = {
     candidateIds: string[],
     userRole: UserRole = 'admin'
   ): Promise<TrainingPlan> {
-    const res = await apiFetch(`${API_BASE}/training-plans/${encodeURIComponent(planId)}/assign-candidates`, {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(planId)}/assign-candidates`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -807,7 +808,7 @@ export const api = {
     candidateId: string,
     userRole: UserRole = 'admin'
   ): Promise<TrainingPlan> {
-    const res = await apiFetch(`${API_BASE}/training-plans/${encodeURIComponent(planId)}/remove-candidate`, {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(planId)}/remove-candidate`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -846,7 +847,7 @@ export const api = {
     skippedCandidates: Array<{ id: string; fullName: string; reason: string }>;
     message: string;
   }> {
-    const res = await apiFetch(`${API_BASE}/training-plans/${encodeURIComponent(planId)}/deploy`, {
+    const res = await fetch(`${API_BASE}/training-plans/${encodeURIComponent(planId)}/deploy`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -862,7 +863,7 @@ export const api = {
   },
 
   async exportEmployeePhotosZip(): Promise<{ blob: Blob; filename: string; count: number }> {
-    const res = await apiFetch(`${API_BASE}/employees/export-photos`);
+    const res = await fetch(`${API_BASE}/employees/export-photos`);
     if (!res.ok) {
       let message = `Lỗi xuất hình ảnh nhân viên (HTTP ${res.status})`;
       try {
@@ -889,7 +890,7 @@ export const api = {
   // QUẢN LÝ DỮ LIỆU HỆ THỐNG & RESET DỰ ÁN (CHỈ ADMIN CHÍNH)
   // ===========================================================================
   async getSystemResetPreview() {
-    const res = await apiFetch(`${API_BASE}/system-reset/preview`);
+    const res = await fetch(`${API_BASE}/system-reset/preview`);
     const json = await res.json();
     if (!res.ok || !json.success) {
       throw new Error(json.error || `Không thể phân tích dữ liệu hệ thống (HTTP ${res.status})`);
@@ -898,7 +899,7 @@ export const api = {
   },
 
   async verifyAndCreateSystemBackup(password: string, confirmationPhrase: string) {
-    const res = await apiFetch(`${API_BASE}/system-reset/verify-and-backup`, {
+    const res = await fetch(`${API_BASE}/system-reset/verify-and-backup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password, confirmationPhrase }),
@@ -911,7 +912,7 @@ export const api = {
   },
 
   async downloadSystemBackupFile(fileName: string, resetToken: string): Promise<Blob> {
-    const res = await apiFetch(
+    const res = await fetch(
       `${API_BASE}/system-reset/download-backup/${encodeURIComponent(fileName)}?resetToken=${encodeURIComponent(resetToken)}`,
       {
         headers: {
@@ -931,7 +932,7 @@ export const api = {
   },
 
   async executeSystemReset(resetToken: string, confirmedBackupDownloaded: boolean) {
-    const res = await apiFetch(`${API_BASE}/system-reset/execute`, {
+    const res = await fetch(`${API_BASE}/system-reset/execute`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ resetToken, confirmedBackupDownloaded }),

@@ -1,4 +1,3 @@
-import { apiFetch } from './auth/fetchInterceptor';
 import {
   AuditLogItem,
   AuthUser,
@@ -14,7 +13,7 @@ import {
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 async function apiJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await apiFetch(`${API_BASE}${url}`, options);
+  const res = await fetch(`${API_BASE}${url}`, options);
   const text = await res.text();
   let json: Record<string, unknown> = {};
   try {
@@ -49,12 +48,6 @@ export const rbacApi = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password, rememberMe }),
     });
-  },
-  async syncFirebaseUser(): Promise<AuthUser> {
-    const res = await apiJson<{ user: AuthUser }>('/auth/firebase-sync', {
-      method: 'POST',
-    });
-    return res.user;
   },
   async logout(): Promise<void> {
     await apiJson('/auth/logout', { method: 'POST' });
@@ -253,7 +246,7 @@ export const rbacApi = {
     });
   },
   async downloadImportFile(id: string, originalFileName: string): Promise<void> {
-    const res = await apiFetch(`${API_BASE}/import-histories/${encodeURIComponent(id)}/download`);
+    const res = await fetch(`${API_BASE}/import-histories/${encodeURIComponent(id)}/download`);
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
       throw new Error((errJson as { error?: string }).error || 'Không thể tải file Import gốc.');
@@ -269,7 +262,7 @@ export const rbacApi = {
     URL.revokeObjectURL(url);
   },
   async downloadImportErrorFile(id: string, originalFileName: string): Promise<void> {
-    const res = await apiFetch(`${API_BASE}/import-histories/${encodeURIComponent(id)}/download-error`);
+    const res = await fetch(`${API_BASE}/import-histories/${encodeURIComponent(id)}/download-error`);
     if (!res.ok) {
       const errJson = await res.json().catch(() => ({}));
       throw new Error((errJson as { error?: string }).error || 'Không thể tải file lỗi Import.');
