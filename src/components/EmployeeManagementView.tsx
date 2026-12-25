@@ -57,7 +57,6 @@ import { DocumentGeneratorModal } from './DocumentGeneratorModal';
 import { TerminateContractModal } from './TerminateContractModal';
 import { RenewContractModal } from './RenewContractModal';
 import { ContractHistoryModal } from './ContractHistoryModal';
-import { SyncVietSunModal } from './SyncVietSunModal';
 import { useAuth } from '../auth/AuthContext';
 import { ModuleImportHistoryModal } from './rbac/ModuleImportHistoryModal';
 import { WorkHistoryTab } from './WorkHistoryTab';
@@ -75,6 +74,8 @@ import {
   matchEmployeeByPhotoFileName,
 } from '../utils/faceDetectionCrop';
 import { DirectMsnvDropModal, FaceCropModal } from './FaceCropStudioView';
+import { EmployeeProfilePage } from './EmployeeProfilePage';
+import { WorkStatusSelect } from './WorkStatusSelect';
 import {
   sortEmployeesNewestFirst,
   sortEmployeesByMsnv,
@@ -193,10 +194,10 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
   const canCreateEmp = hasPermission('employee.create');
   const canImportEmp = hasPermission('employee.import');
   const canExportEmp = hasPermission('employee.export');
-  const canSyncEmp = hasPermission('employee.sync_vietsun');
   const [isEmpImportHistoryOpen, setIsEmpImportHistoryOpen] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [workStatusFilter, setWorkStatusFilter] = useState<'working' | 'resigned' | 'all'>('working');
   const [deptFilter, setDeptFilter] = useState<string[]>([]);
   const [qualificationFilter, setQualificationFilter] = useState<string[]>([]);
   const [skillFilter, setSkillFilter] = useState<string[]>([]);
@@ -217,6 +218,11 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
   // Xem chi tiết hồ sơ nhân sự đầy đủ
   const [viewingProfileEmployee, setViewingProfileEmployee] = useState<Employee | null>(null);
   const [profileViewTab, setProfileViewTab] = useState<'details' | 'work_history' | 'uniform_history'>('details');
+
+  const activeProfileEmployee = useMemo(() => {
+    if (!viewingProfileEmployee) return null;
+    return employees.find((e) => e.id === viewingProfileEmployee.id) || viewingProfileEmployee;
+  }, [viewingProfileEmployee, employees]);
 
   // Tự động mở hồ sơ chi tiết khi chuyển từ báo cáo Lịch sử làm việc
   React.useEffect(() => {
@@ -335,9 +341,6 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
   const [viewingContractHistoryEmployee, setViewingContractHistoryEmployee] = useState<Employee | null>(null);
   const [renewingContractEmployee, setRenewingContractEmployee] = useState<Employee | null>(null);
 
-  // Modal Đồng bộ API Việt Sun
-  const [isSyncModalOpen, setIsSyncModalOpen] = useState(false);
-
   const handleTerminateContract = async (updates: {
     tinhTrang: string;
     trangThaiHopDong: string;
@@ -402,6 +405,11 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
     [employees]
   );
 
+  const availableWorkStatuses = useMemo(
+    () => collectDistinctFieldValues((emp) => emp.tinhTrang),
+    [employees]
+  );
+
   const departmentNames = useMemo(() => {
     return departments.map((d) => d.name);
   }, [departments]);
@@ -415,6 +423,19 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
       }
     });
     return counts;
+  }, [employees]);
+
+  const workStatusCounts = useMemo(() => {
+    let working = 0;
+    let resigned = 0;
+    employees.forEach((emp) => {
+      if (isContractTerminated(emp)) {
+        resigned += 1;
+      } else {
+        working += 1;
+      }
+    });
+    return { working, resigned, all: employees.length };
   }, [employees]);
 
   // Bộ lọc danh sách nhân viên
@@ -482,7 +503,16 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
         }
       }
 
-      return matchQuery && matchDept && matchQualification && matchSkill && matchJoinDate;
+      // Lọc theo trạng thái làm việc (Đang làm việc / Đã nghỉ việc / Tất cả)
+      const isResigned = isContractTerminated(emp);
+      const matchWorkStatus =
+        workStatusFilter === 'all'
+          ? true
+          : workStatusFilter === 'working'
+            ? !isResigned
+            : isResigned;
+
+      return matchQuery && matchWorkStatus && matchDept && matchQualification && matchSkill && matchJoinDate;
     });
 
     // Sắp xếp danh sách nhân viên theo tiêu chí lựa chọn (Mặc định: Mã số nhân viên MSNV tăng dần)
@@ -520,6 +550,7 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
   }, [
     employees,
     searchQuery,
+    workStatusFilter,
     deptFilter,
     qualificationFilter,
     skillFilter,
@@ -1051,8 +1082,29 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Top Action Toolbar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+      {!isFormOpen && (activeProfileEmployee ? (
+        <EmployeeProfilePage
+          employee={activeProfileEmployee}
+          workStatusOptions={availableWorkStatuses}
+          initialSection={
+            profileViewTab === 'work_history'
+              ? 'work_history'
+              : profileViewTab === 'uniform_history'
+                ? 'uniform_history'
+                : 'job'
+          }
+          onBack={() => setViewingProfileEmployee(null)}
+          onEditProfile={(emp) => openEditModal(emp)}
+          onPrintCard={(empId) => onOpenPrintDialog([empId])}
+          onUpdateEmployee={onUpdateEmployee}
+          onOpenContractHistory={(emp) => setViewingContractHistoryEmployee(emp)}
+          onOpenTerminateWorkHistory={(emp) => setTerminatingWorkHistoryEmp(emp)}
+          onOpenRehireWorkHistory={(emp) => setRehiringWorkHistoryEmp(emp)}
+        />
+      ) : (
+        <>
+          {/* Top Action Toolbar */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-base font-bold text-slate-900">
             Danh Sách Nhân Viên ({employees.length} nhân sự)
@@ -1063,19 +1115,6 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* NÚT ĐỒNG BỘ API VIỆT SUN (https://viet-sun-id-card.vercel.app/api/employees) */}
-          {canSyncEmp && (
-          <button
-            type="button"
-            onClick={() => setIsSyncModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 rounded-lg shadow-xs cursor-pointer transition-colors"
-            title="Đồng bộ 2 danh sách nhân viên từ API https://viet-sun-id-card.vercel.app/api/employees"
-          >
-            <RefreshCw className="w-4 h-4" />
-            ĐỒNG BỘ API VIỆT SUN
-          </button>
-          )}
-
           {/* IMPORT EXCEL BUTTON (Highlighted as requested) */}
           {canImportEmp && (
           <button
@@ -1173,11 +1212,12 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
         </div>
       )}
 
-      {/* Filter & Batch Action Bar */}
+      {/* Filter Bar */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+        {/* Hàng 1: Tìm kiếm + Trạng thái làm việc + Nút đặt lại */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 flex-1">
-            <div className="relative w-full sm:w-64">
+          <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
+            <div className="relative w-full sm:w-72">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -1191,103 +1231,59 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
               />
             </div>
 
-            {/* Lọc theo Bộ phận con (Chọn nhiều) */}
-            <MultiSelectFilter
-              options={availableSubDepts.map((sub) => ({
-                value: sub.id || sub.name,
-                label: sub.name,
-              }))}
-              selected={deptFilter}
-              onChange={(next) => {
-                setDeptFilter(next);
-                setCurrentPage(1);
-              }}
-              allLabel={`Tất cả bộ phận con (${availableSubDepts.length})`}
-              selectedLabelPrefix="Bộ phận con"
-              searchPlaceholder="Tìm bộ phận con..."
-              title="Lọc theo một hoặc nhiều bộ phận con"
-            />
-
-            {/* Lọc theo Trình độ chuyên môn (Chọn nhiều) */}
-            <MultiSelectFilter
-              options={availableQualifications.map((q) => ({
-                value: q,
-                label: q,
-              }))}
-              selected={qualificationFilter}
-              onChange={(next) => {
-                setQualificationFilter(next);
-                setCurrentPage(1);
-              }}
-              allLabel={`Tất cả trình độ chuyên môn (${availableQualifications.length})`}
-              selectedLabelPrefix="Trình độ CM"
-              searchPlaceholder="Tìm trình độ chuyên môn..."
-              title="Lọc theo một hoặc nhiều trình độ chuyên môn"
-            />
-
-            {/* Lọc theo Tay nghề (Chọn nhiều) */}
-            <MultiSelectFilter
-              options={availableSkills.map((s) => ({
-                value: s,
-                label: s,
-              }))}
-              selected={skillFilter}
-              onChange={(next) => {
-                setSkillFilter(next);
-                setCurrentPage(1);
-              }}
-              allLabel={`Tất cả tay nghề (${availableSkills.length})`}
-              selectedLabelPrefix="Tay nghề"
-              searchPlaceholder="Tìm tay nghề..."
-              title="Lọc theo một hoặc nhiều tay nghề"
-            />
-
-            {/* Join Date Range Filter (Lọc theo khoảng ngày vào làm) */}
-            <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs">
-              <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
-                <Calendar className="w-3.5 h-3.5 text-blue-600" />
-                Ngày vào làm:
-              </span>
-              <div className="flex items-center gap-1.5">
-                <span className="text-slate-500">Từ</span>
-                <input
-                  type="date"
-                  value={joinDateFrom}
-                  onChange={(e) => setJoinDateFrom(e.target.value)}
-                  className="px-2 py-0.5 bg-white border border-slate-300 rounded font-mono-num text-slate-800 focus:outline-none focus:border-blue-600"
-                  title="Từ ngày vào làm"
-                />
-                <span className="text-slate-500">đến</span>
-                <input
-                  type="date"
-                  value={joinDateTo}
-                  onChange={(e) => setJoinDateTo(e.target.value)}
-                  className="px-2 py-0.5 bg-white border border-slate-300 rounded font-mono-num text-slate-800 focus:outline-none focus:border-blue-600"
-                  title="Đến ngày vào làm"
-                />
-                {(joinDateFrom || joinDateTo) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setJoinDateFrom('');
-                      setJoinDateTo('');
-                    }}
-                    className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
-                    title="Xóa lọc ngày vào làm"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Batch Selection Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2">
-            {(joinDateFrom || joinDateTo || deptFilter.length > 0 || qualificationFilter.length > 0 || skillFilter.length > 0 || searchQuery.trim() || sortBy !== 'msnv' || sortOrder !== 'desc') && (
+            {/* Lọc theo trạng thái làm việc (Mặc định: Đang làm việc) */}
+            <div className="inline-flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200">
               <button
                 type="button"
                 onClick={() => {
+                  setWorkStatusFilter('working');
+                  setCurrentPage(1);
+                }}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  workStatusFilter === 'working'
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                Đang làm việc ({workStatusCounts.working})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkStatusFilter('resigned');
+                  setCurrentPage(1);
+                }}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  workStatusFilter === 'resigned'
+                    ? 'bg-red-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                Đã nghỉ việc ({workStatusCounts.resigned})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkStatusFilter('all');
+                  setCurrentPage(1);
+                }}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  workStatusFilter === 'all'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 hover:bg-white/60'
+                }`}
+              >
+                Tất cả ({workStatusCounts.all})
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(workStatusFilter !== 'working' || joinDateFrom || joinDateTo || deptFilter.length > 0 || qualificationFilter.length > 0 || skillFilter.length > 0 || searchQuery.trim() || sortBy !== 'msnv' || sortOrder !== 'desc') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkStatusFilter('working');
                   setSearchQuery('');
                   setDeptFilter([]);
                   setQualificationFilter([]);
@@ -1319,48 +1315,160 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
                   In {filteredEmployees.length} Thẻ Đang Lọc
                 </button>
               )}
+          </div>
+        </div>
 
-            {selectedEmployeeIds.size > 0 && (
-              <>
-                <span className="text-xs font-mono-num font-bold text-blue-700 bg-blue-50 px-3 py-1.5 rounded-lg border border-blue-200">
-                  Đã chọn {selectedEmployeeIds.size} thẻ
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onOpenPrintDialog(Array.from(selectedEmployeeIds))}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  In {selectedEmployeeIds.size} Thẻ Đã Chọn
-                </button>
+        {/* Hàng 2: Bộ lọc thuộc tính */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-2.5 border-t border-slate-100">
+          {/* Lọc theo Bộ phận con (Chọn nhiều) */}
+          <MultiSelectFilter
+            options={availableSubDepts.map((sub) => ({
+              value: sub.id || sub.name,
+              label: sub.name,
+            }))}
+            selected={deptFilter}
+            onChange={(next) => {
+              setDeptFilter(next);
+              setCurrentPage(1);
+            }}
+            allLabel={`Tất cả bộ phận con (${availableSubDepts.length})`}
+            selectedLabelPrefix="Bộ phận con"
+            searchPlaceholder="Tìm bộ phận con..."
+            title="Lọc theo một hoặc nhiều bộ phận con"
+          />
+
+          {/* Lọc theo Trình độ chuyên môn (Chọn nhiều) */}
+          <MultiSelectFilter
+            options={availableQualifications.map((q) => ({
+              value: q,
+              label: q,
+            }))}
+            selected={qualificationFilter}
+            onChange={(next) => {
+              setQualificationFilter(next);
+              setCurrentPage(1);
+            }}
+            allLabel={`Tất cả trình độ chuyên môn (${availableQualifications.length})`}
+            selectedLabelPrefix="Trình độ CM"
+            searchPlaceholder="Tìm trình độ chuyên môn..."
+            title="Lọc theo một hoặc nhiều trình độ chuyên môn"
+          />
+
+          {/* Lọc theo Tay nghề (Chọn nhiều) */}
+          <MultiSelectFilter
+            options={availableSkills.map((s) => ({
+              value: s,
+              label: s,
+            }))}
+            selected={skillFilter}
+            onChange={(next) => {
+              setSkillFilter(next);
+              setCurrentPage(1);
+            }}
+            allLabel={`Tất cả tay nghề (${availableSkills.length})`}
+            selectedLabelPrefix="Tay nghề"
+            searchPlaceholder="Tìm tay nghề..."
+            title="Lọc theo một hoặc nhiều tay nghề"
+          />
+
+          {/* Join Date Range Filter (Lọc theo khoảng ngày vào làm) */}
+          <div className="flex flex-wrap items-center gap-2 bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs">
+            <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
+              <Calendar className="w-3.5 h-3.5 text-blue-600" />
+              Ngày vào làm:
+            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-slate-500">Từ</span>
+              <input
+                type="date"
+                value={joinDateFrom}
+                onChange={(e) => {
+                  setJoinDateFrom(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="px-2 py-0.5 bg-white border border-slate-300 rounded font-mono-num text-slate-800 focus:outline-none focus:border-blue-600"
+                title="Từ ngày vào làm"
+              />
+              <span className="text-slate-500">đến</span>
+              <input
+                type="date"
+                value={joinDateTo}
+                onChange={(e) => {
+                  setJoinDateTo(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="px-2 py-0.5 bg-white border border-slate-300 rounded font-mono-num text-slate-800 focus:outline-none focus:border-blue-600"
+                title="Đến ngày vào làm"
+              />
+              {(joinDateFrom || joinDateTo) && (
                 <button
                   type="button"
                   onClick={() => {
-                    const selectedList = employees.filter((e) =>
-                      selectedEmployeeIds.has(e.id)
-                    );
-                    setDocGeneratorEmployees(selectedList);
-                    setIsDocGeneratorOpen(true);
+                    setJoinDateFrom('');
+                    setJoinDateTo('');
+                    setCurrentPage(1);
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-blue-800 bg-blue-100/80 hover:bg-blue-200 border border-blue-300 rounded-lg cursor-pointer transition-colors"
-                  title="Tạo văn bản cho các nhân viên đã chọn"
+                  className="p-1 text-red-600 hover:bg-red-50 rounded cursor-pointer"
+                  title="Xóa lọc ngày vào làm"
                 >
-                  <FileText className="w-3.5 h-3.5" />
-                  Tạo văn bản ({selectedEmployeeIds.size})
+                  <X className="w-3.5 h-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmBatchDelete(true)}
-                  className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-lg cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Xóa mục chọn
-                </button>
-              </>
-            )}
+              )}
+            </div>
           </div>
         </div>
       </div>
+
+      {/* Thanh thao tác hàng loạt (Chỉ hiển thị khi check chọn nhân viên) */}
+      {selectedEmployeeIds.size > 0 && (
+        <div className="bg-blue-50/80 border border-blue-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-mono-num font-bold text-blue-700 bg-white px-3 py-1.5 rounded-lg border border-blue-200">
+              Đã chọn {selectedEmployeeIds.size} thẻ
+            </span>
+            <button
+              type="button"
+              onClick={() => onChangeSelectedIds(new Set())}
+              className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2.5 py-1.5 rounded-lg hover:bg-white/80 cursor-pointer transition-colors"
+            >
+              Bỏ chọn
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenPrintDialog(Array.from(selectedEmployeeIds))}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-blue-700 hover:bg-blue-800 rounded-lg cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              In {selectedEmployeeIds.size} Thẻ Đã Chọn
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const selectedList = employees.filter((e) =>
+                  selectedEmployeeIds.has(e.id)
+                );
+                setDocGeneratorEmployees(selectedList);
+                setIsDocGeneratorOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-blue-800 bg-white hover:bg-blue-100 border border-blue-300 rounded-lg cursor-pointer transition-colors"
+              title="Tạo văn bản cho các nhân viên đã chọn"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Tạo văn bản ({selectedEmployeeIds.size})
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmBatchDelete(true)}
+              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-red-600 bg-white hover:bg-red-50 border border-red-200 rounded-lg cursor-pointer transition-colors"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Xóa mục chọn
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Employee Data Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1374,14 +1482,6 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
               Bạn có thể bấm &quot;Import Từ File Excel&quot; để tải danh sách nhân viên từ file Excel hoặc bấm &quot;Thêm Nhân Viên&quot; để tạo hồ sơ mới.
             </p>
             <div className="flex items-center justify-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setIsSyncModalOpen(true)}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg cursor-pointer transition-colors shadow-xs"
-              >
-                <RefreshCw className="w-4 h-4" />
-                Đồng Bộ Từ API Việt Sun
-              </button>
               <button
                 type="button"
                 onClick={openAddModal}
@@ -1988,461 +2088,35 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
           </div>
         </>
       )}
+        </>
+      ))}
 
-      {/* Modal 0: Chi Tiết Toàn Bộ Hồ Sơ Nhân Sự */}
-      {viewingProfileEmployee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+      {/* Modal 1: Add / Edit Employee (Full-page Editor) */}
+      {isFormOpen && (
+        <div className="w-full">
+          <div className="bg-white border border-slate-200 rounded-xl w-full flex flex-col overflow-hidden shadow-2xs">
             {/* Header */}
             <div className="px-6 py-4 bg-blue-700 text-white flex items-center justify-between shrink-0">
               <div className="flex items-center gap-3">
-                <div className="w-11 h-14 rounded border border-white/30 bg-white/10 overflow-hidden flex items-center justify-center shrink-0">
-                  {viewingProfileEmployee.photoUrl ? (
-                    <img
-                      src={viewingProfileEmployee.photoUrl}
-                      alt={viewingProfileEmployee.fullName}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <User className="w-6 h-6 text-blue-200" />
-                  )}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold">
-                      {viewingProfileEmployee.fullName}
-                    </h3>
-                    <span className="px-2 py-0.5 rounded text-[11px] font-mono-num font-bold bg-white/20 text-white">
-                      MSNV: {viewingProfileEmployee.msnv}
-                    </span>
-                  </div>
-                  <div className="text-xs text-blue-100 flex flex-wrap items-center gap-2 mt-0.5">
-                    <span>
-                      {viewingProfileEmployee.department}
-                      {viewingProfileEmployee.phongBan && viewingProfileEmployee.phongBan !== viewingProfileEmployee.department
-                        ? ` (${viewingProfileEmployee.phongBan})`
-                        : ''}
-                    </span>
-                    <span>·</span>
-                    <span>{viewingProfileEmployee.congViec || viewingProfileEmployee.jobTitle || viewingProfileEmployee.chucVu || 'Cán bộ nhân viên'}</span>
-                    <span>·</span>
-                    <span>Ngày vào: {viewingProfileEmployee.joinDate}</span>
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const emp = viewingProfileEmployee;
-                    setViewingProfileEmployee(null);
-                    openEditModal(emp);
-                  }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white rounded-lg cursor-pointer transition-colors"
+                  onClick={() => setIsFormOpen(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-white/15 hover:bg-white/25 text-white rounded-lg cursor-pointer transition-colors"
                 >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>Sửa hồ sơ</span>
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Quay lại</span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const id = viewingProfileEmployee.id;
-                    setViewingProfileEmployee(null);
-                    onOpenPrintDialog([id]);
-                  }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold bg-white text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer transition-colors"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>In thẻ</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewingProfileEmployee(null)}
-                  className="p-1.5 rounded-lg hover:bg-white/15 text-white cursor-pointer"
-                  title="Đóng"
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <h3 className="text-sm font-bold">
+                  {editingEmployee
+                    ? `Cập Nhật Hồ Sơ Nhân Viên: ${editingEmployee.fullName} (MSNV: ${editingEmployee.msnv})`
+                    : 'Thêm Mới Hồ Sơ Nhân Viên'}
+                </h3>
               </div>
-            </div>
-
-            {/* Profile Navigation Tabs */}
-            <div className="flex border-b border-slate-200 bg-white px-6 pt-2 gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setProfileViewTab('details')}
-                className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-colors cursor-pointer ${
-                  profileViewTab === 'details'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                1. Thông tin hồ sơ chi tiết
-              </button>
-              <button
-                type="button"
-                onClick={() => setProfileViewTab('work_history')}
-                className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
-                  profileViewTab === 'work_history'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <History className="w-3.5 h-3.5" />
-                <span>2. Lịch sử làm việc & Tái tuyển dụng</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setProfileViewTab('uniform_history')}
-                className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-colors cursor-pointer flex items-center gap-1.5 ${
-                  profileViewTab === 'uniform_history'
-                    ? 'border-blue-600 text-blue-600'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Shirt className="w-3.5 h-3.5" />
-                <span>3. Lịch sử đồng phục</span>
-              </button>
-            </div>
-
-            {/* Profile Content Body */}
-            <div className="p-6 overflow-y-auto space-y-6 text-xs bg-slate-50 flex-1">
-              {profileViewTab === 'work_history' ? (
-                <WorkHistoryTab
-                  employeeId={viewingProfileEmployee.id}
-                  onOpenTerminateModal={() => setTerminatingWorkHistoryEmp(viewingProfileEmployee)}
-                  onOpenRehireModal={() => setRehiringWorkHistoryEmp(viewingProfileEmployee)}
-                />
-              ) : profileViewTab === 'uniform_history' ? (
-                <EmployeeUniformHistoryTab employeeId={viewingProfileEmployee.id} />
-              ) : (
-                <>
-                  {/* Section 1: Công tác & Vị trí */}
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-3">
-                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm border-b border-slate-100 pb-2">
-                  <Briefcase className="w-4 h-4 text-blue-600" />
-                  <h4>1. Thông Tin Công Tác & Vị Trí</h4>
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Đơn vị</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.donVi || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Tình trạng làm việc</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.tinhTrang || '—'}</span>
-                  </div>
-                  <div className="bg-blue-50/70 p-2.5 rounded-lg border border-blue-100">
-                    <span className="text-blue-700 block text-[11px] font-bold">Cấp 1: Khối</span>
-                    <span className="font-bold text-slate-900">{viewingProfileEmployee.khoi || viewingProfileEmployee.khoi2 || '—'}</span>
-                  </div>
-                  <div className="bg-indigo-50/70 p-2.5 rounded-lg border border-indigo-100">
-                    <span className="text-indigo-700 block text-[11px] font-bold">Ký hiệu PB</span>
-                    <span className="inline-flex items-center px-2 py-0.5 mt-0.5 rounded text-xs font-mono font-bold bg-indigo-600 text-white">
-                      {viewingProfileEmployee.kyHieuPb || '—'}
-                    </span>
-                  </div>
-                  <div className="bg-indigo-50/70 p-2.5 rounded-lg border border-indigo-100 col-span-2">
-                    <span className="text-indigo-700 block text-[11px] font-bold">Cấp 2: Phòng ban (Bộ phận)</span>
-                    <span className="font-bold text-slate-900">{viewingProfileEmployee.phongBan || '—'}</span>
-                  </div>
-                  <div className="bg-emerald-50/70 p-2.5 rounded-lg border border-emerald-100 col-span-2">
-                    <span className="text-emerald-700 block text-[11px] font-bold">Cấp 3: Phòng ban con (Bộ phận con)</span>
-                    <span className="font-bold text-emerald-900">{viewingProfileEmployee.phongBanCon || viewingProfileEmployee.department || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Công việc</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.congViec || viewingProfileEmployee.jobTitle || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Chức vụ</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.chucVu || viewingProfileEmployee.congViec || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Ngày vào làm</span>
-                    <span className="font-semibold text-slate-800 font-mono-num">{viewingProfileEmployee.ngayVao || viewingProfileEmployee.joinDate || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Số thứ tự (STT)</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.stt || '—'}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 2: Thông tin cá nhân & Giới tính */}
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-3">
-                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm border-b border-slate-100 pb-2">
-                  <User className="w-4 h-4 text-emerald-600" />
-                  <h4>2. Thông Tin Cá Nhân & Giới Tính</h4>
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Họ và tên đệm</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.ho || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Tên</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.ten || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Giới tính</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.gioiTinh || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Ngày sinh</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.ngaySinh || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Nơi sinh</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.noiSinh || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Nguyên quán</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.nguyenQuan || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Dân tộc</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.danToc || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Tôn giáo</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.tonGiao || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Số điện thoại</span>
-                    <span className="font-bold text-blue-700">{viewingProfileEmployee.soDienThoai || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Tình trạng hôn nhân</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.tinhTrangHonNhan || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Sức khỏe</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.sucKhoe || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Người giới thiệu</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.gioiThieu || '—'}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 3: Căn cước công dân (CCCD) */}
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-3">
-                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm border-b border-slate-100 pb-2">
-                  <Shield className="w-4 h-4 text-indigo-600" />
-                  <h4>3. Căn Cước Công Dân & Định Danh</h4>
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                  <div className="md:col-span-2">
-                    <span className="text-slate-400 block text-[11px]">Số CCCD / Định danh</span>
-                    <span className="font-mono-num font-bold text-sm text-slate-900">{viewingProfileEmployee.cccd || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Ngày cấp</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.ngayCapCccd || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Nơi cấp</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.noiCapCccd || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Ngày hết hạn</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.ngayHetHanCccd || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Số CMND cũ</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.soCmndCu || '—'}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 4: Địa chỉ Thường trú & Tạm trú */}
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-4">
-                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm border-b border-slate-100 pb-2">
-                  <Home className="w-4 h-4 text-amber-600" />
-                  <h4>4. Hộ Khẩu Thường Trú & Tạm Trú</h4>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
-                    <span className="font-bold text-slate-700 block text-xs">Hộ khẩu Thường trú</span>
-                    <div className="grid grid-cols-3 gap-2 text-[11px]">
-                      <div>
-                        <span className="text-slate-400 block">Số nhà</span>
-                        <span className="font-semibold text-slate-800">{viewingProfileEmployee.soNhaThuongTru || '—'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">Phường/Xã</span>
-                        <span className="font-semibold text-slate-800">{viewingProfileEmployee.phuongXaThuongTru || '—'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">Tỉnh/TP</span>
-                        <span className="font-semibold text-slate-800">{viewingProfileEmployee.tinhTpThuongTru || '—'}</span>
-                      </div>
-                    </div>
-                    {viewingProfileEmployee.diaChiThuongTru && (
-                      <div className="pt-1.5 border-t border-slate-200 text-[11px]">
-                        <span className="text-slate-400 block">Địa chỉ đầy đủ:</span>
-                        <span className="font-medium text-slate-800">{viewingProfileEmployee.diaChiThuongTru}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 space-y-2">
-                    <span className="font-bold text-slate-700 block text-xs">Nơi ở Tạm trú</span>
-                    <div className="grid grid-cols-3 gap-2 text-[11px]">
-                      <div>
-                        <span className="text-slate-400 block">Số nhà</span>
-                        <span className="font-semibold text-slate-800">{viewingProfileEmployee.soNhaTamTru || '—'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">Phường/Xã</span>
-                        <span className="font-semibold text-slate-800">{viewingProfileEmployee.phuongXaTamTru || '—'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block">Tỉnh/TP</span>
-                        <span className="font-semibold text-slate-800">{viewingProfileEmployee.tinhTpTamTru || '—'}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 5: Trình độ, Chuyên môn & Kỹ năng */}
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-3">
-                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm border-b border-slate-100 pb-2">
-                  <Award className="w-4 h-4 text-purple-600" />
-                  <h4>5. Trình Độ, Học Vấn & Kỹ Năng</h4>
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Trình độ văn hóa</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.trinhDoVanHoa || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Trình độ chuyên môn</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.trinhDoChuyenMon || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Ngoại ngữ</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.trinhDoNgoaiNgu || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Tay nghề</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.tayNghe || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Đào tạo</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.daoTao || '—'}</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 6: Hợp đồng lao động */}
-              <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-2xs space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                  <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
-                    <FileCheck className="w-4 h-4 text-cyan-600" />
-                    <h4>6. Hợp Đồng Lao Động</h4>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewingContractHistoryEmployee(viewingProfileEmployee);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 rounded-xl cursor-pointer transition-colors shadow-2xs"
-                    title="Xem toàn bộ các hợp đồng đã ký trong lịch sử của nhân sự này"
-                  >
-                    <History className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Xem toàn bộ lịch sử hợp đồng</span>
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Trạng thái HĐ</span>
-                    <span
-                      className={`font-bold text-xs ${
-                        isContractTerminated(viewingProfileEmployee) || viewingProfileEmployee.tinhTrang === 'Hết hiệu lực' || viewingProfileEmployee.trangThaiHopDong === 'Hết hiệu lực' || viewingProfileEmployee.tinhTrang === 'Nghỉ việc'
-                          ? 'text-red-600'
-                          : 'text-emerald-700'
-                      }`}
-                    >
-                      {isContractTerminated(viewingProfileEmployee) || viewingProfileEmployee.tinhTrang === 'Hết hiệu lực' || viewingProfileEmployee.trangThaiHopDong === 'Hết hiệu lực' || viewingProfileEmployee.tinhTrang === 'Nghỉ việc'
-                        ? 'Đã nghỉ việc'
-                        : (viewingProfileEmployee.trangThaiHopDong || 'Hiệu lực')}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Bộ phận HĐ</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.boPhan || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Loại HĐ</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.loaiHd || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Thời hạn</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.thoiHan || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Phân loại</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.phanLoai || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Số hợp đồng</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.soHd || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Từ ngày</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.tuNgay || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Đến ngày (Hết hạn)</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.denNgay || '—'}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Khối HĐ</span>
-                    <span className="font-semibold text-slate-800">{viewingProfileEmployee.khoi2 || '—'}</span>
-                  </div>
-                </div>
-              </div>
-              </>
-            )}
-            </div>
-
-            {/* Footer */}
-            <div className="px-6 py-3.5 bg-white border-t border-slate-200 flex items-center justify-between shrink-0">
-              <div className="text-xs text-slate-500">
-                Lần in thẻ gần nhất: {viewingProfileEmployee.lastPrintedAt || 'Chưa in'} ({viewingProfileEmployee.printCount || 0} lần)
-              </div>
-              <button
-                type="button"
-                onClick={() => setViewingProfileEmployee(null)}
-                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-              >
-                Đóng
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal 1: Add / Edit Employee (Full 4-tab Editor) */}
-      {isFormOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
-            {/* Header */}
-            <div className="px-6 py-4 bg-blue-700 text-white flex items-center justify-between shrink-0">
-              <h3 className="text-sm font-bold">
-                {editingEmployee
-                  ? `Cập Nhật Hồ Sơ Nhân Viên: ${editingEmployee.fullName} (MSNV: ${editingEmployee.msnv})`
-                  : 'Thêm Mới Hồ Sơ Nhân Viên'}
-              </h3>
               <button
                 type="button"
                 onClick={() => setIsFormOpen(false)}
-                className="p-1 rounded hover:bg-blue-600 cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-blue-600 cursor-pointer"
+                title="Đóng"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2667,13 +2341,11 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
                       />
                     </div>
                     <div>
-                      <label className="block font-semibold text-slate-700 mb-1">Tình trạng</label>
-                      <input
-                        type="text"
+                      <label className="block font-semibold text-slate-700 mb-1">Trạng thái lao động</label>
+                      <WorkStatusSelect
                         value={formFields.tinhTrang || ''}
-                        onChange={(e) => setFormFields((f) => ({ ...f, tinhTrang: e.target.value }))}
-                        placeholder="VD: LV"
-                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                        onChange={(val) => setFormFields((f) => ({ ...f, tinhTrang: val }))}
+                        existingStatuses={availableWorkStatuses}
                       />
                     </div>
                   </div>
@@ -3727,20 +3399,6 @@ export const EmployeeManagementView: React.FC<EmployeeManagementViewProps> = ({
           employee={terminatingEmployee}
           onClose={() => setTerminatingEmployee(null)}
           onConfirm={handleTerminateContract}
-        />
-      </ErrorBoundary>
-
-      {/* Modal Đồng bộ API Nhân viên Việt Sun (https://viet-sun-id-card.vercel.app/api/employees) */}
-      <ErrorBoundary fallbackTitle="Lỗi hiển thị cửa sổ Đồng bộ API" onReset={() => setIsSyncModalOpen(false)}>
-        <SyncVietSunModal
-          isOpen={isSyncModalOpen}
-          onClose={() => setIsSyncModalOpen(false)}
-          onSyncSuccess={async (result) => {
-            setPhotoStatusBanner(result.message);
-            if (onSyncComplete) {
-              await onSyncComplete();
-            }
-          }}
         />
       </ErrorBoundary>
 

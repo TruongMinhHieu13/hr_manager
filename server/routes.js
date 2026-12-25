@@ -51,8 +51,6 @@ router.use((req, res, next) => {
     required = ['resignation.import', 'resignation.create'];
   } else if (p === '/employees/restore-status') {
     required = ['resignation.restore'];
-  } else if (p.startsWith('/employees/sync-vietsun')) {
-    required = ['employee.sync_vietsun'];
   } else if (p === '/employees/export-photos') {
     required = ['employee.export'];
   } else if (p.startsWith('/employees/')) {
@@ -1294,14 +1292,23 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
         contractNumber,
         contractType = 'HĐTV',
         contractTypeName = 'Hợp đồng thử việc',
+        parentContractId = '',
         duration = '60 NGÀY',
         startDate,
         endDate,
         signDate,
+        salary,
+        probationSalary,
+        bacLuong,
+        ngachLuong,
+        position,
         note,
       } = alloc;
 
       if (!employeeId) continue;
+
+      const isAddendum = contractType === 'PLHĐ';
+      const targetStatus = isAddendum ? 'Phụ lục' : 'Hiệu lực';
 
       const empLookupRes = await client.query(
         `SELECT msnv FROM employees WHERE id = $1`,
@@ -1318,19 +1325,38 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
         maxContractNum = numVal;
       }
 
-      // 1. Cập nhật so_hd và trạng thái đã ký cho nhân viên trong bảng employees (mặc định ngày ký = ngày vào)
+      const reqSalary = salary !== undefined && salary !== null ? String(salary).trim() : '';
+      const reqBac = bacLuong !== undefined && bacLuong !== null ? String(bacLuong).trim() : '';
+      const reqNgach = ngachLuong !== undefined && ngachLuong !== null ? String(ngachLuong).trim() : '';
+      const reqPos = position !== undefined && position !== null ? String(position).trim() : '';
+
+      // 1. Với hợp đồng chính: cập nhật so_hd và trạng thái đã ký trong employees.
+      // Với phụ lục (PLHĐ): giữ nguyên so_hd hợp đồng chính, nhưng cập nhật lương/bậc/ngạch/chức vụ mới vào hồ sơ nhân viên.
       const todaySignDate = new Date().toLocaleDateString('vi-VN');
       const requestedSignDate = signDate ? String(signDate).trim() : '';
-      const empRes = await client.query(
-        `UPDATE employees
-         SET so_hd = $1,
-             da_ky_hop_dong = true,
-             ngay_ky_hop_dong = COALESCE(NULLIF($2, ''), NULLIF(ngay_vao, ''), NULLIF(join_date, ''), NULLIF(tu_ngay, ''), $4),
-             updated_at = CURRENT_TIMESTAMP
-         WHERE id = $3
-         RETURNING ${EMPLOYEE_SELECT_FIELDS}`,
-        [resolvedContractNumber, requestedSignDate, employeeId, todaySignDate]
-      );
+      const empRes = isAddendum
+        ? await client.query(
+            `UPDATE employees
+             SET luong_chinh_thuc = COALESCE(NULLIF($2, ''), luong_chinh_thuc),
+                 bac_luong = COALESCE(NULLIF($3, ''), bac_luong),
+                 ngach_luong = COALESCE(NULLIF($4, ''), ngach_luong),
+                 cong_viec = COALESCE(NULLIF($5, ''), cong_viec),
+                 chuc_vu = COALESCE(NULLIF($5, ''), chuc_vu),
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = $1
+             RETURNING ${EMPLOYEE_SELECT_FIELDS}`,
+            [employeeId, reqSalary, reqBac, reqNgach, reqPos]
+          )
+        : await client.query(
+            `UPDATE employees
+             SET so_hd = $1,
+                 da_ky_hop_dong = true,
+                 ngay_ky_hop_dong = COALESCE(NULLIF($2, ''), NULLIF(ngay_vao, ''), NULLIF(join_date, ''), NULLIF(tu_ngay, ''), $4),
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = $3
+             RETURNING ${EMPLOYEE_SELECT_FIELDS}`,
+            [resolvedContractNumber, requestedSignDate, employeeId, todaySignDate]
+          );
 
       if (empRes.rows.length === 0) continue;
       const emp = empRes.rows[0];
@@ -1340,20 +1366,63 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
       const computedStart = startDate || emp.tuNgay || emp.ngayVao || new Date().toLocaleDateString('vi-VN');
       const computedEnd = endDate || emp.denNgay || '';
       const finalNote = note || `Tạo từ mẫu văn bản: ${templateName || contractTypeName}`;
+      const finalSalary = reqSalary || (emp.luongChinhThuc || '');
+      const finalProbSalary = (probationSalary !== undefined && probationSalary !== null && String(probationSalary).trim() !== '') ? String(probationSalary).trim() : (emp.luongThuViec || '');
+      const finalBac = reqBac || (emp.bacLuong || '');
+      const finalNgach = reqNgach || (emp.ngachLuong || '');
+      const finalPos = reqPos || (emp.chucVu || emp.congViec || '');
 
-      // 2. Nếu nhân viên đã có hợp đồng 'Hiệu lực' cùng loại nhưng chưa có số (hoặc trùng số vừa cấp),
-      // cập nhật trực tiếp bản ghi đó thay vì biến thành 'Đã thay thế' và tạo dòng trùng lặp.
-      const existingActiveSameRes = await client.query(
-        `SELECT id
-         FROM contracts
-         WHERE employee_id = $1
-           AND contract_type = $2
-           AND status = 'Hiệu lực'
-           AND (TRIM(COALESCE(contract_number, '')) = '' OR TRIM(COALESCE(contract_number, '')) = $3)
-         ORDER BY created_at DESC
-         LIMIT 1`,
-        [employeeId, contractType, resolvedContractNumber]
-      );
+      // Nếu là phụ lục (PLHĐ): đồng bộ lương, bậc, ngạch, chức vụ mới vào hợp đồng chính (không bao giờ cập nhật nhầm sang PLHĐ khác)
+      if (isAddendum && (reqSalary || reqBac || reqNgach || reqPos)) {
+        const cleanParentId = String(parentContractId || '').trim();
+        let updatedParentCount = 0;
+        if (cleanParentId) {
+          const updParentRes = await client.query(
+            `UPDATE contracts
+             SET salary = COALESCE(NULLIF($2, ''), salary),
+                 bac_luong = COALESCE(NULLIF($3, ''), bac_luong),
+                 ngach_luong = COALESCE(NULLIF($4, ''), ngach_luong),
+                 position = COALESCE(NULLIF($5, ''), position),
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = $1 AND employee_id = $6 AND contract_type <> 'PLHĐ'`,
+            [cleanParentId, reqSalary, reqBac, reqNgach, reqPos, employeeId]
+          );
+          updatedParentCount = updParentRes.rowCount || 0;
+        }
+        if (updatedParentCount === 0) {
+          await client.query(
+            `UPDATE contracts
+             SET salary = COALESCE(NULLIF($2, ''), salary),
+                 bac_luong = COALESCE(NULLIF($3, ''), bac_luong),
+                 ngach_luong = COALESCE(NULLIF($4, ''), ngach_luong),
+                 position = COALESCE(NULLIF($5, ''), position),
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = (
+               SELECT id FROM contracts
+               WHERE employee_id = $1 AND contract_type <> 'PLHĐ'
+               ORDER BY (CASE WHEN status = 'Hiệu lực' THEN 0 ELSE 1 END), created_at DESC
+               LIMIT 1
+             )`,
+            [employeeId, reqSalary, reqBac, reqNgach, reqPos]
+          );
+        }
+      }
+
+      // 2. Với hợp đồng chính: nếu nhân viên đã có bản ghi cùng loại (trùng số hoặc chưa có số), cập nhật trực tiếp bản ghi đó.
+      // Với phụ lục (PLHĐ): KHÔNG cập nhật đè phụ lục cũ, luôn tạo bản ghi phụ lục mới.
+      const existingActiveSameRes = isAddendum
+        ? { rows: [] }
+        : await client.query(
+            `SELECT id
+             FROM contracts
+             WHERE employee_id = $1
+               AND contract_type = $2
+               AND status = $4
+               AND (TRIM(COALESCE(contract_number, '')) = '' OR TRIM(COALESCE(contract_number, '')) = $3)
+             ORDER BY created_at DESC
+             LIMIT 1`,
+            [employeeId, contractType, resolvedContractNumber, targetStatus]
+          );
 
       if (existingActiveSameRes.rows.length > 0) {
         const targetContractId = existingActiveSameRes.rows[0].id;
@@ -1366,6 +1435,11 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
                end_date = COALESCE(NULLIF($6, ''), end_date),
                note = $7,
                sign_date = COALESCE(NULLIF($8, ''), sign_date),
+               salary = COALESCE(NULLIF($9, ''), salary),
+               probation_salary = COALESCE(NULLIF($10, ''), probation_salary),
+               bac_luong = COALESCE(NULLIF($11, ''), bac_luong),
+               ngach_luong = COALESCE(NULLIF($12, ''), ngach_luong),
+               position = COALESCE(NULLIF($13, ''), position),
                updated_at = CURRENT_TIMESTAMP
            WHERE id = $1`,
           [
@@ -1377,18 +1451,25 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
             computedEnd,
             finalNote,
             finalSignDate,
+            finalSalary,
+            finalProbSalary,
+            finalBac,
+            finalNgach,
+            finalPos,
           ]
         );
       } else {
-        // Chuyển các hợp đồng 'Hiệu lực' cũ cùng loại (có số khác) thành 'Đã thay thế'
-        await client.query(
-          `UPDATE contracts
-           SET status = 'Đã thay thế', updated_at = CURRENT_TIMESTAMP
-           WHERE employee_id = $1 AND contract_type = $2 AND status = 'Hiệu lực'`,
-          [employeeId, contractType]
-        );
+        // Chỉ chuyển hợp đồng 'Hiệu lực' cũ cùng loại thành 'Đã thay thế' đối với hợp đồng chính (không áp dụng cho Phụ lục PLHĐ)
+        if (!isAddendum) {
+          await client.query(
+            `UPDATE contracts
+             SET status = 'Đã thay thế', updated_at = CURRENT_TIMESTAMP
+             WHERE employee_id = $1 AND contract_type = $2 AND status = 'Hiệu lực'`,
+            [employeeId, contractType]
+          );
+        }
 
-        // 3. Thêm bản ghi hợp đồng mới vào bảng contracts
+        // 3. Thêm bản ghi hợp đồng / phụ lục mới vào bảng contracts
         const contractId = 'ctr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
 
         await client.query(
@@ -1398,7 +1479,7 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
              start_date, end_date, status, note,
              salary, probation_salary, bac_luong, ngach_luong,
              department, position, sign_date, owner_id
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'Hiệu lực', $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $20, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
           [
             contractId,
             employeeId,
@@ -1411,14 +1492,15 @@ router.post('/contracts/allocate-numbers', async (req, res) => {
             computedStart,
             computedEnd,
             finalNote,
-            emp.luongChinhThuc || '',
-            emp.luongThuViec || '',
-            emp.bacLuong || '',
-            emp.ngachLuong || '',
+            finalSalary,
+            finalProbSalary,
+            finalBac,
+            finalNgach,
             emp.phongBanCon || emp.department || emp.phongBan || '',
-            emp.chucVu || emp.congViec || '',
+            finalPos,
             finalSignDate,
             emp.ownerId || WORKSPACE_ID,
+            targetStatus,
           ]
         );
       }
@@ -3333,315 +3415,6 @@ router.post('/employees/batch-upsert', async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('Lỗi batch-upsert:', err);
-    res.status(500).json({ success: false, error: err.message });
-  } finally {
-    client.release();
-  }
-});
-
-// =============================================================================
-// 2.1 ĐỒNG BỘ NHÂN VIÊN TỪ API VIỆT SUN (https://viet-sun-id-card.vercel.app/api/employees)
-// =============================================================================
-
-const DEFAULT_VIETSUN_API_URL = 'https://viet-sun-id-card.vercel.app/api/employees';
-
-// GET /api/employees/sync-vietsun/preview : Đối soát thông tin trước khi đồng bộ
-router.get('/employees/sync-vietsun/preview', async (req, res) => {
-  try {
-    const apiUrl = req.query.apiUrl || DEFAULT_VIETSUN_API_URL;
-    const fetchUrl = new URL(apiUrl);
-    fetchUrl.searchParams.set('includePhoto', 'false');
-
-    const t0 = Date.now();
-    const response = await fetch(fetchUrl.toString(), {
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(15000),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Kết nối API Việt Sun thất bại (Mã lỗi HTTP: ${response.status})`);
-    }
-
-    const json = await response.json();
-    if (!json.success || !Array.isArray(json.data)) {
-      throw new Error(json.error || 'Dữ liệu trả về từ API Việt Sun không đúng định dạng');
-    }
-
-    const pingMs = Date.now() - t0;
-    const remoteEmployees = json.data;
-    const totalRemote = remoteEmployees.length;
-
-    // Lấy danh sách nhân viên hiện có trong DB local
-    const localRes = await pool.query(`
-      SELECT msnv, full_name, department, photo_url, print_count, last_printed_at
-      FROM employees
-    `);
-    const localEmployees = localRes.rows;
-    const localMsnvMap = new Map();
-    localEmployees.forEach((e) => localMsnvMap.set(e.msnv.trim(), e));
-
-    const remoteMsnvMap = new Map();
-    remoteEmployees.forEach((e) => remoteMsnvMap.set(e.msnv.trim(), e));
-
-    const newEmployees = [];
-    const existingEmployees = [];
-    let remoteWithPhotosCount = 0;
-
-    for (const rEmp of remoteEmployees) {
-      const msnv = (rEmp.msnv || '').toString().trim();
-      if (rEmp.hasPhoto || (rEmp.photoUrl && rEmp.photoUrl.length > 0)) {
-        remoteWithPhotosCount++;
-      }
-      if (localMsnvMap.has(msnv)) {
-        existingEmployees.push({
-          msnv,
-          fullName: rEmp.fullName,
-          department: rEmp.department,
-          hasPhoto: !!rEmp.hasPhoto,
-          localDept: localMsnvMap.get(msnv).department,
-          localName: localMsnvMap.get(msnv).full_name,
-        });
-      } else {
-        newEmployees.push({
-          msnv,
-          fullName: rEmp.fullName,
-          department: rEmp.department,
-          joinDate: rEmp.joinDate,
-          hasPhoto: !!rEmp.hasPhoto,
-        });
-      }
-    }
-
-    const onlyInLocalCount = localEmployees.filter((e) => !remoteMsnvMap.has(e.msnv.trim())).length;
-
-    res.json({
-      success: true,
-      apiUrl,
-      pingMs,
-      totalRemote,
-      totalLocal: localEmployees.length,
-      newCount: newEmployees.length,
-      existingCount: existingEmployees.length,
-      onlyInLocalCount,
-      remoteWithPhotosCount,
-      sampleNewEmployees: newEmployees.slice(0, 10),
-      sampleExistingEmployees: existingEmployees.slice(0, 5),
-    });
-  } catch (err) {
-    console.error('Lỗi GET /employees/sync-vietsun/preview:', err);
-    res.status(500).json({ success: false, error: err.message });
-  }
-});
-
-// POST /api/employees/sync-vietsun : Thực hiện đồng bộ
-router.post('/employees/sync-vietsun', async (req, res) => {
-  const client = await pool.connect();
-  try {
-    const {
-      apiUrl = DEFAULT_VIETSUN_API_URL,
-      includePhoto = true,
-      syncMode = 'upsert', // 'upsert' | 'add_only'
-      createDepartments = true,
-    } = req.body;
-
-    const fetchUrl = new URL(apiUrl);
-    if (!includePhoto) {
-      fetchUrl.searchParams.set('includePhoto', 'false');
-    }
-
-    console.log(`[Sync VietSun] Đang tải nhân viên từ ${fetchUrl.toString()} (includePhoto: ${includePhoto})...`);
-    const response = await fetch(fetchUrl.toString(), {
-      headers: { 'Accept': 'application/json' },
-      signal: AbortSignal.timeout(60000),
-    });
-
-    if (!response.ok) {
-      throw new Error(`Không thể kết nối đến API Việt Sun (Mã HTTP: ${response.status})`);
-    }
-
-    const json = await response.json();
-    if (!json.success || !Array.isArray(json.data)) {
-      throw new Error(json.error || 'Dữ liệu nhân viên từ API Việt Sun không hợp lệ');
-    }
-
-    const remoteEmployees = json.data;
-    if (remoteEmployees.length === 0) {
-      return res.status(400).json({ success: false, error: 'API Việt Sun trả về 0 nhân viên' });
-    }
-
-    await client.query('BEGIN');
-
-    // 1. Đồng bộ và cache danh mục departments & sub_departments
-    const deptRes = await client.query('SELECT id, division_id, name, code FROM departments');
-    const deptMapByName = new Map();
-    deptRes.rows.forEach((d) => {
-      deptMapByName.set(d.name.trim().toLowerCase(), d);
-    });
-    const subDeptRes = await client.query('SELECT id, department_id, name FROM sub_departments');
-    const subDeptNameSet = new Set(subDeptRes.rows.map((s) => s.name.trim().toLowerCase()));
-    const existingDeptCodes = new Set(deptRes.rows.map((d) => (d.code || '').trim().toUpperCase()).filter(Boolean));
-
-    let newDepartmentsCount = 0;
-
-    // Tự động kiểm tra và thêm các bộ phận mới từ API nếu cần (chỉ thêm nếu chưa tồn tại ở cả Cấp 2 và Cấp 3)
-    if (createDepartments) {
-      for (const rEmp of remoteEmployees) {
-        const deptName = (rEmp.department || '').trim();
-        if (deptName && !deptMapByName.has(deptName.toLowerCase()) && !subDeptNameSet.has(deptName.toLowerCase())) {
-          const newDeptId = `dept_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
-          let deptCode = generateDeptCode(deptName);
-          let uniqueCode = deptCode;
-          let counter = 1;
-          while (existingDeptCodes.has(uniqueCode)) {
-            uniqueCode = `${deptCode}${counter++}`;
-          }
-          existingDeptCodes.add(uniqueCode);
-
-          const maxDeptRes = await client.query('SELECT COALESCE(MAX(order_index), 0) AS max_idx FROM departments');
-          const nextDeptIdx = (parseInt(maxDeptRes.rows[0]?.max_idx, 10) || 0) + 1;
-
-          await client.query(`
-            INSERT INTO departments (id, division_id, code, name, description, status, order_index, owner_id)
-            VALUES ($1, NULL, $2, $3, 'Tự động tạo từ đồng bộ API Việt Sun', 'active', $4, $5)
-            ON CONFLICT (name) DO NOTHING
-          `, [newDeptId, uniqueCode, deptName, nextDeptIdx, WORKSPACE_ID]);
-
-          const deptObj = { id: newDeptId, name: deptName, code: uniqueCode };
-          deptMapByName.set(deptName.toLowerCase(), deptObj);
-          newDepartmentsCount++;
-        }
-      }
-    }
-
-    // 2. Lấy danh sách nhân viên hiện tại để đối soát
-    const currentEmpsRes = await client.query('SELECT id, msnv, photo_url, print_count FROM employees');
-    const localEmpMap = new Map();
-    currentEmpsRes.rows.forEach((e) => localEmpMap.set(e.msnv.trim(), e));
-
-    let addedCount = 0;
-    let updatedCount = 0;
-    let photosUpdatedCount = 0;
-
-    for (const rEmp of remoteEmployees) {
-      const msnv = (rEmp.msnv || '').toString().trim();
-      if (!msnv) continue;
-
-      const fullName = (rEmp.fullName || '').toString().trim();
-      const department = (rEmp.department || 'Chưa phân bổ').toString().trim();
-      const joinDate = (rEmp.joinDate || '').toString().trim();
-      const photoUrl = (rEmp.photoUrl || '').toString().trim();
-      const printCount = parseInt(rEmp.printCount, 10) || 1;
-      const lastPrintedAt = (rEmp.lastPrintedAt || '').toString().trim();
-      // Lấy ngày tạo / cập nhật từ API để lưu vào DB → sắp xếp đúng thứ tự thời gian
-      const remoteCreatedAt = rEmp.createdAt ? new Date(rEmp.createdAt).toISOString() : null;
-      const remoteUpdatedAt = rEmp.updatedAt ? new Date(rEmp.updatedAt).toISOString() : null;
-
-      // Phân tách Họ và Tên
-      const nameParts = fullName.split(/\s+/);
-      const ten = nameParts.length > 1 ? nameParts.pop() : fullName;
-      const ho = nameParts.join(' ');
-
-      // Xác định department_id
-      const targetDept = deptMapByName.get(department.toLowerCase());
-      const departmentId = targetDept ? targetDept.id : '';
-      const kyHieuPb = targetDept ? targetDept.code : '';
-
-      const existing = localEmpMap.get(msnv);
-
-      if (existing) {
-        if (syncMode === 'upsert') {
-          // Chỉ ghi đè photo_url nếu API có ảnh
-          let shouldUpdatePhoto = photoUrl !== '';
-          if (shouldUpdatePhoto) photosUpdatedCount++;
-
-          await client.query(`
-            UPDATE employees
-            SET full_name = $1,
-                department = $2,
-                department_id = COALESCE(NULLIF($3, ''), department_id),
-                ky_hieu_pb = CASE WHEN ky_hieu_pb = '' OR ky_hieu_pb IS NULL THEN $4 ELSE ky_hieu_pb END,
-                phong_ban = CASE WHEN phong_ban = '' OR phong_ban IS NULL THEN $2 ELSE phong_ban END,
-                join_date = CASE WHEN employees.join_date = '' OR employees.join_date IS NULL THEN $5 ELSE employees.join_date END,
-                ngay_vao = CASE WHEN employees.ngay_vao = '' OR employees.ngay_vao IS NULL THEN $5 ELSE employees.ngay_vao END,
-                photo_url = CASE WHEN $6 <> '' THEN $6 ELSE employees.photo_url END,
-                print_count = GREATEST(employees.print_count, $7),
-                last_printed_at = CASE WHEN $8 <> '' THEN $8 ELSE employees.last_printed_at END,
-                ho = CASE WHEN employees.ho = '' OR employees.ho IS NULL THEN $9 ELSE employees.ho END,
-                ten = CASE WHEN employees.ten = '' OR employees.ten IS NULL THEN $10 ELSE employees.ten END,
-                created_at = CASE WHEN $12::timestamptz IS NOT NULL THEN $12::timestamptz ELSE employees.created_at END,
-                updated_at = COALESCE($13::timestamptz, CURRENT_TIMESTAMP)
-            WHERE msnv = $11
-          `, [fullName, department, departmentId, kyHieuPb, joinDate, photoUrl, printCount, lastPrintedAt, ho, ten, msnv, remoteCreatedAt, remoteUpdatedAt]);
-
-          updatedCount++;
-        }
-      } else {
-        // Thêm nhân viên mới — dùng ID gốc từ VietSun để bảo toàn tham chiếu
-        // Lưu created_at và updated_at từ API → sắp xếp đúng thứ tự thời gian tạo gốc
-        const newId = rEmp.id || `emp_${Date.now()}_${Math.random().toString(36).substr(2, 7)}`;
-        if (photoUrl) photosUpdatedCount++;
-
-        await client.query(`
-          INSERT INTO employees (
-            id, msnv, full_name, department, department_id, phong_ban, ky_hieu_pb,
-            join_date, ngay_vao, photo_url, print_count, last_printed_at,
-            ho, ten, tinh_trang, owner_id,
-            created_at, updated_at
-          )
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'Đang làm việc', $15,
-            COALESCE($16::timestamptz, CURRENT_TIMESTAMP),
-            COALESCE($17::timestamptz, CURRENT_TIMESTAMP)
-          )
-          ON CONFLICT (msnv) DO NOTHING
-        `, [
-          newId, msnv, fullName, department, departmentId, department, kyHieuPb,
-          joinDate, joinDate, photoUrl, printCount, lastPrintedAt,
-          ho, ten, WORKSPACE_ID,
-          remoteCreatedAt, remoteUpdatedAt
-        ]);
-
-        addedCount++;
-        localEmpMap.set(msnv, { id: newId, msnv, photo_url: photoUrl, print_count: printCount });
-      }
-    }
-
-    // Ghi nhật ký import_logs
-    const logId = `log_sync_${Date.now()}`;
-    const summaryNote = `Đồng bộ từ API Việt Sun (${includePhoto ? 'Có ảnh 3x4' : 'Không kèm ảnh'}): Thêm ${addedCount} mới, Cập nhật ${updatedCount}, Ảnh thẻ cập nhật: ${photosUpdatedCount}, Bộ phận mới: ${newDepartmentsCount}`;
-    await client.query(`
-      INSERT INTO import_logs (
-        id, file_name, import_mode, total_rows, valid_count, error_count,
-        imported_count, updated_count, summary_note, owner_id
-      )
-      VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, $9)
-    `, [
-      logId,
-      `API: viet-sun-id-card.vercel.app (${includePhoto ? 'Ảnh Base64' : 'Nhanh'})`,
-      syncMode,
-      remoteEmployees.length,
-      addedCount + updatedCount,
-      addedCount,
-      updatedCount,
-      summaryNote,
-      WORKSPACE_ID
-    ]);
-
-    await client.query('COMMIT');
-
-    console.log(`[Sync VietSun] Hoàn tất: Thêm ${addedCount}, Cập nhật ${updatedCount}, Ảnh ${photosUpdatedCount}`);
-
-    res.json({
-      success: true,
-      totalRemote: remoteEmployees.length,
-      addedCount,
-      updatedCount,
-      photosUpdatedCount,
-      newDepartmentsCount,
-      message: `Đồng bộ thành công! Đã thêm mới ${addedCount} và cập nhật ${updatedCount} nhân sự (${photosUpdatedCount} ảnh thẻ).`,
-    });
-  } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('Lỗi POST /employees/sync-vietsun:', err);
     res.status(500).json({ success: false, error: err.message });
   } finally {
     client.release();

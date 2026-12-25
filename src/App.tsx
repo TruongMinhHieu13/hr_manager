@@ -89,7 +89,6 @@ import { FaceCropStudioView } from './components/FaceCropStudioView';
 import { DepartmentManagementView } from './components/DepartmentManagementView';
 import { DocumentTemplateManagementView } from './components/DocumentTemplateManagementView';
 import { ContractManagementView } from './components/ContractManagementView';
-import { CreatedContractsView } from './components/CreatedContractsView';
 import { ExpiringContractsView } from './components/ExpiringContractsView';
 import { BirthdayManagementView } from './components/BirthdayManagementView';
 import { ResignationManagementView } from './components/ResignationManagementView';
@@ -147,7 +146,6 @@ export default function App() {
           nextTab === 'training_contracts' ||
           nextTab === 'fixed_term_contracts' ||
           nextTab === 'indefinite_contracts' ||
-          nextTab === 'created_contracts' ||
           nextTab === 'expiring_contracts'
         ) {
           setIsContractGroupOpen(true);
@@ -214,7 +212,6 @@ export default function App() {
       initialTab === 'training_contracts' ||
       initialTab === 'fixed_term_contracts' ||
       initialTab === 'indefinite_contracts' ||
-      initialTab === 'created_contracts' ||
       initialTab === 'expiring_contracts'
     ) {
       setIsContractGroupOpen(true);
@@ -241,7 +238,6 @@ export default function App() {
         currentTab === 'training_contracts' ||
         currentTab === 'fixed_term_contracts' ||
         currentTab === 'indefinite_contracts' ||
-        currentTab === 'created_contracts' ||
         currentTab === 'expiring_contracts'
       ) {
         setIsContractGroupOpen(true);
@@ -1050,7 +1046,6 @@ export default function App() {
     activeTab === 'training_contracts' ||
     activeTab === 'fixed_term_contracts' ||
     activeTab === 'indefinite_contracts' ||
-    activeTab === 'created_contracts' ||
     activeTab === 'expiring_contracts';
 
   const activeEmployeesCount = useMemo(() => {
@@ -1183,11 +1178,6 @@ export default function App() {
       label: 'HĐKXĐ',
       icon: FileText,
       badge: hdkxdEmployeesCount > 0 ? `${hdkxdEmployeesCount}` : undefined,
-    },
-    {
-      id: 'created_contracts' as const,
-      label: 'Hợp đồng đã tạo',
-      icon: FileCheck,
     },
     {
       id: 'expiring_contracts' as const,
@@ -2508,17 +2498,10 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'created_contracts' && (
-          <CreatedContractsView
-            employees={employees}
-            onRefreshData={loadWorkspaceData}
-            onBatchUpdateEmployees={handleBatchUpdateEmployees}
-          />
-        )}
-
         {activeTab === 'expiring_contracts' && (
           <ExpiringContractsView
             employees={employees}
+            subDepartments={subDepartments}
             appSettings={settings}
             onNavigate={setActiveTab}
             onOpenPrintDialog={handleOpenPrintDialog}

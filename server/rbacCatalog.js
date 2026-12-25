@@ -16,7 +16,6 @@ export const SYSTEM_MENUS = [
   { code: 'training_contracts', parentCode: 'contracts_group', name: 'Hợp đồng đào tạo nghề (HĐĐT)', orderIndex: 52 },
   { code: 'fixed_term_contracts', parentCode: 'contracts_group', name: 'HĐLĐXĐTH (HĐXĐTH)', orderIndex: 53 },
   { code: 'indefinite_contracts', parentCode: 'contracts_group', name: 'HĐKXĐ (Không xác định thời hạn)', orderIndex: 54 },
-  { code: 'created_contracts', parentCode: 'contracts_group', name: 'Hợp đồng đã tạo', orderIndex: 55 },
 
   // Nhóm Biến động nhân sự
   { code: 'appointments_group', parentCode: '', name: 'Biến động nhân sự', orderIndex: 60 },
@@ -72,7 +71,6 @@ export const PERMISSIONS_CATALOG = [
   { code: 'employee.delete', name: 'Xóa nhân viên', moduleCode: 'employees', groupCode: 'crud', description: 'Xóa đơn lẻ hoặc hàng loạt nhân viên', isSensitive: false, isAdminOnly: false, menus: ['employees'] },
   { code: 'employee.import', name: 'Import Excel nhân viên', moduleCode: 'employees', groupCode: 'io', description: 'Import danh sách nhân viên từ Excel', isSensitive: false, isAdminOnly: false, menus: ['employees'] },
   { code: 'employee.export', name: 'Export Excel nhân viên', moduleCode: 'employees', groupCode: 'io', description: 'Xuất danh sách nhân viên ra Excel', isSensitive: false, isAdminOnly: false, menus: ['employees'] },
-  { code: 'employee.sync_vietsun', name: 'Đồng bộ VietSun API', moduleCode: 'employees', groupCode: 'manage', description: 'Đồng bộ dữ liệu từ hệ thống VietSun', isSensitive: false, isAdminOnly: false, menus: ['employees'] },
   { code: 'employee.view_salary', name: 'Xem thông tin lương nhân viên', moduleCode: 'employees', groupCode: 'sensitive', description: 'Xem mức lương thử việc, lương chính thức, bậc/ngạch lương', isSensitive: true, isAdminOnly: false, menus: ['employees'] },
   { code: 'employee.view_sensitive_identity', name: 'Xem định danh cá nhân (CCCD/Ngày sinh)', moduleCode: 'employees', groupCode: 'sensitive', description: 'Xem số CCCD, CMND, ngày sinh, nơi sinh, nguyên quán', isSensitive: true, isAdminOnly: false, menus: ['employees'] },
   { code: 'employee.view_sensitive_contact', name: 'Xem thông tin liên hệ cá nhân', moduleCode: 'employees', groupCode: 'sensitive', description: 'Xem SĐT cá nhân, địa chỉ thường trú và tạm trú', isSensitive: true, isAdminOnly: false, menus: ['employees'] },

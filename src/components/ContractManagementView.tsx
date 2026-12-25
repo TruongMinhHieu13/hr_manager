@@ -49,7 +49,8 @@ import { RenewContractModal } from './RenewContractModal';
 import { NotificationModal, NotificationStat } from './NotificationModal';
 import { exportStyledExcelTable } from '../utils/excelExport';
 import { ErrorBoundary } from './ErrorBoundary';
-import { isContractTerminated } from '../utils/employeeUtils';
+import { isContractTerminated, buildSubDepartmentOptions, matchesSubDepartmentFilter } from '../utils/employeeUtils';
+import { MultiSelectFilter } from './MultiSelectFilter';
 import { resolveFixedContractSignDate } from '../utils/documentVariables';
 
 function parseDateTimestamp(dateStr?: unknown): number {
@@ -149,8 +150,7 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedDivision, setSelectedDivision] = useState<string>('all');
-  const [selectedDepartment, setSelectedDepartment] = useState<string>('all');
+  const [deptFilter, setDeptFilter] = useState<string[]>([]);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [salaryFilter, setSalaryFilter] = useState<'all' | 'has_salary' | 'no_salary'>('all');
   const [signingFilter, setSigningFilter] = useState<'all' | 'signed' | 'unsigned'>('all');
@@ -452,11 +452,11 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     });
   }, [contracts, contractEmployees, employeeMap, isOfficialContract, isIndefinite, isFixedTerm, isTraining, matchesCurrentContractType]);
 
-  // Bộ lọc phòng ban theo Khối đã chọn
-  const filteredDepartments = useMemo(() => {
-    if (selectedDivision === 'all') return departments;
-    return departments.filter((d) => d.divisionName === selectedDivision || d.divisionId === selectedDivision);
-  }, [departments, selectedDivision]);
+  // Danh sách Phòng ban con (Bộ phận con) - giống Quản lý nhân viên
+  const availableSubDepts = useMemo(
+    () => buildSubDepartmentOptions(subDepartments, employees),
+    [subDepartments, employees],
+  );
 
   // Danh sách hợp đồng hiển thị theo Bộ lọc & sắp xếp mới ký nhất lên đầu
   const displayedContracts = useMemo(() => {
@@ -487,15 +487,9 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
         }
       }
 
-      // 2. Lọc theo Khối
-      if (selectedDivision !== 'all') {
-        if ((emp?.khoi || '') !== selectedDivision) return false;
-      }
-
-      // 3. Lọc theo Phòng ban
-      if (selectedDepartment !== 'all') {
-        const dName = emp?.phongBan || emp?.department || c.department || '';
-        if (dName !== selectedDepartment) return false;
+      // 2. Lọc theo Phòng ban con (Bộ phận con)
+      if (!matchesSubDepartmentFilter(emp, deptFilter, availableSubDepts, c.department)) {
+        return false;
       }
 
       // 4. Lọc theo Trạng thái hợp đồng
@@ -544,8 +538,8 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
     typeContracts,
     employeeMap,
     searchQuery,
-    selectedDivision,
-    selectedDepartment,
+    deptFilter,
+    availableSubDepts,
     statusFilter,
     salaryFilter,
     signingFilter,
@@ -1471,45 +1465,22 @@ export const ContractManagementView: React.FC<ContractManagementViewProps> = ({
           />
         </div>
 
-        {/* Lọc theo Khối */}
-        <div className="min-w-[150px]">
-          <select
-            value={selectedDivision}
-            onChange={(e) => {
-              setSelectedDivision(e.target.value);
-              setSelectedDepartment('all');
-              setCurrentPage(1);
-            }}
-            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 bg-white"
-          >
-            <option value="all">Tất cả Khối</option>
-            {divisions.map((div) => (
-              <option key={div.id} value={div.name}>
-                {div.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Lọc theo Phòng ban */}
-        <div className="min-w-[170px]">
-          <select
-            value={selectedDepartment}
-            onChange={(e) => {
-              setSelectedDepartment(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 bg-white"
-          >
-            <option value="all">Tất cả Phòng ban</option>
-            {filteredDepartments.map((dept) => (
-              <option key={dept.id} value={dept.name}>
-                {dept.code ? `[${dept.code}] ` : ''}
-                {dept.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        {/* Lọc theo Bộ phận con (Chọn nhiều) - giống Quản lý nhân viên */}
+        <MultiSelectFilter
+          options={availableSubDepts.map((sub) => ({
+            value: sub.id || sub.name,
+            label: sub.name,
+          }))}
+          selected={deptFilter}
+          onChange={(next) => {
+            setDeptFilter(next);
+            setCurrentPage(1);
+          }}
+          allLabel={`Tất cả bộ phận con (${availableSubDepts.length})`}
+          selectedLabelPrefix="Bộ phận con"
+          searchPlaceholder="Tìm bộ phận con..."
+          title="Lọc theo một hoặc nhiều bộ phận con"
+        />
 
         {/* Lọc theo trạng thái ký hợp đồng */}
         <div className="min-w-[190px]">

@@ -326,39 +326,116 @@ export const DocumentGeneratorModal: React.FC<DocumentGeneratorModalProps> = ({
     isContractTemplate,
   ]);
 
-  // Lưu cấp số hợp đồng vào PostgreSQL & lịch sử hợp đồng
+  // Lưu cấp số hợp đồng / phụ lục vào PostgreSQL & lịch sử hợp đồng
   const saveContractAllocations = async (silent: boolean = false) => {
     if (!isContractTemplate || targetEmployees.length === 0) return;
     setIsSavingAllocations(true);
     try {
+      const tplNameLower = (selectedTemplate?.name || '').toLowerCase();
+      const tplCatLower = (selectedTemplate?.category || '').toLowerCase();
+      const isAddendum =
+        tplNameLower.includes('phụ lục') ||
+        tplNameLower.includes('phu luc') ||
+        tplNameLower.includes('plhđ') ||
+        tplNameLower.includes('plhd') ||
+        tplNameLower.includes('hqcv') ||
+        tplCatLower.includes('phụ lục');
       const isTraining =
-        selectedTemplate?.name?.toLowerCase().includes('hddt') ||
-        selectedTemplate?.name?.toLowerCase().includes('đào tạo') ||
-        selectedTemplate?.name?.toLowerCase().includes('hoc_nghe');
-      const contractType = isTraining ? 'HĐĐT' : 'HĐTV';
-      const contractTypeName = isTraining ? 'Hợp đồng đào tạo' : 'Hợp đồng thử việc';
-      const defaultDuration = isTraining ? '60 NGÀY' : '60 NGÀY';
+        !isAddendum &&
+        (tplNameLower.includes('hddt') ||
+          tplNameLower.includes('đào tạo') ||
+          tplNameLower.includes('dao tao') ||
+          tplNameLower.includes('hoc_nghe'));
+      const isIndefinite =
+        !isAddendum &&
+        !isTraining &&
+        (tplNameLower.includes('không xác định') ||
+          tplNameLower.includes('khong xac dinh') ||
+          tplNameLower.includes('hđkxđ') ||
+          tplNameLower.includes('hdkxd') ||
+          tplNameLower.includes('vô thời hạn'));
+      const isFixedTerm =
+        !isAddendum &&
+        !isTraining &&
+        !isIndefinite &&
+        (tplNameLower.includes('xác định thời hạn') ||
+          tplNameLower.includes('xac dinh thoi han') ||
+          tplNameLower.includes('hđxđth') ||
+          tplNameLower.includes('hdxđth') ||
+          (tplNameLower.includes('hợp đồng lao động') && !tplNameLower.includes('thử việc')));
 
-      const allocations = targetEmployees.map((emp) => ({
-        employeeId: emp.id,
-        contractNumber:
-          employeeContractNumbers[emp.id] ||
-          getContractNumberFromMsnv(emp.msnv) ||
-          emp.soHd ||
-          '',
-        contractType,
-        contractTypeName,
-        duration: emp.thoiHan || defaultDuration,
-        startDate: emp.tuNgay || emp.ngayVao,
-        endDate: emp.denNgay,
-        signDate: resolveFixedContractSignDate(
-          emp.loaiHd,
-          emp.tuNgay,
-          emp.ngayVao || emp.joinDate,
-          emp.ngayKyHopDong
-        ),
-        note: `Tạo từ mẫu: ${selectedTemplate?.name || 'Mẫu văn bản'}`,
-      }));
+      let contractType = 'HĐTV';
+      let contractTypeName = 'Hợp đồng thử việc';
+      let defaultDuration = '60 NGÀY';
+      if (isAddendum) {
+        contractType = 'PLHĐ';
+        contractTypeName = tplNameLower.includes('hqcv') ? 'Phụ lục HĐ HQCV' : 'Phụ lục hợp đồng';
+        defaultDuration = '';
+      } else if (isTraining) {
+        contractType = 'HĐĐT';
+        contractTypeName = 'Hợp đồng đào tạo';
+        defaultDuration = '60 NGÀY';
+      } else if (isIndefinite) {
+        contractType = 'HĐKXĐ';
+        contractTypeName = 'HĐLĐ không xác định thời hạn';
+        defaultDuration = 'Không xác định thời hạn';
+      } else if (isFixedTerm) {
+        contractType = 'HĐXĐTH';
+        contractTypeName = 'HĐLĐ xác định thời hạn';
+        defaultDuration = '12 THÁNG';
+      }
+
+      const allocations = targetEmployees.map((emp) => {
+        const extra = (emp.extraData || {}) as Record<string, unknown>;
+        const soPhuLuc = String(extra.soPhuLuc || '').trim();
+        const ngayHieuLuc = String(extra.ngayHieuLuc || '').trim();
+        const parentContractId = String(extra.parentContractId || '').trim();
+        const parentContractNumber = String(extra.parentContractNumber || emp.soHd || '').trim();
+        const parentContractTypeName = String(extra.parentContractTypeName || emp.loaiHd || '').trim();
+        const contractNumber = isAddendum
+          ? soPhuLuc ||
+            (employeeContractNumbers[emp.id]
+              ? `PL-${employeeContractNumbers[emp.id]}`
+              : getContractNumberFromMsnv(emp.msnv)
+                ? `PL-${getContractNumberFromMsnv(emp.msnv)}`
+                : emp.soHd || '')
+          : employeeContractNumbers[emp.id] ||
+            getContractNumberFromMsnv(emp.msnv) ||
+            emp.soHd ||
+            '';
+
+        const addendumNotePrefix =
+          isAddendum && parentContractNumber
+            ? `Phụ lục của HĐ số ${parentContractNumber}${parentContractTypeName ? ` (${parentContractTypeName})` : ''} · `
+            : '';
+
+        return {
+          employeeId: emp.id,
+          contractNumber,
+          contractType,
+          contractTypeName,
+          parentContractId,
+          parentContractNumber,
+          parentContractTypeName,
+          duration: isAddendum ? String(emp.thoiHan || '').trim() || 'Phụ lục' : emp.thoiHan || defaultDuration,
+          startDate: isAddendum ? ngayHieuLuc || emp.tuNgay || emp.ngayVao : emp.tuNgay || emp.ngayVao,
+          endDate: emp.denNgay,
+          signDate: isAddendum
+            ? ngayHieuLuc || emp.tuNgay || emp.ngayKyHopDong || emp.ngayVao || emp.joinDate
+            : resolveFixedContractSignDate(
+                emp.loaiHd,
+                emp.tuNgay,
+                emp.ngayVao || emp.joinDate,
+                emp.ngayKyHopDong
+              ),
+          salary: emp.luongChinhThuc || '',
+          probationSalary: emp.luongThuViec || '',
+          bacLuong: emp.bacLuong || '',
+          ngachLuong: emp.ngachLuong || '',
+          position: emp.congViec || emp.chucVu || '',
+          note: `${addendumNotePrefix}Tạo từ mẫu: ${selectedTemplate?.name || 'Mẫu văn bản'}`,
+        };
+      });
 
       const res = await api.allocateContractNumbers({
         allocations,

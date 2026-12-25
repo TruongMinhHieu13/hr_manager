@@ -32,7 +32,6 @@ const TAB_LABELS = {
   training_contracts: 'Hợp đồng đào tạo nghề (HĐĐT)',
   fixed_term_contracts: 'HĐLĐ xác định thời hạn',
   indefinite_contracts: 'HĐLĐ không xác định thời hạn',
-  created_contracts: 'Hợp đồng đã tạo',
   personnel_movements: 'Biến động nhân sự',
   movement_histories: 'Lịch sử biến động nhân sự',
   appointments: 'Quyết định bổ nhiệm',
@@ -568,7 +567,7 @@ function suggestActionsFromText(text, activeTab) {
   };
 
   if (norm.includes('het han') || norm.includes('qua han')) add('HĐ sắp hết hạn', 'expiring_contracts');
-  if (norm.includes('hop dong')) add('HĐ đã tạo', 'created_contracts');
+  if (norm.includes('hop dong')) add('HĐLĐ xác định thời hạn', 'fixed_term_contracts');
   if (norm.includes('nhan vien') || norm.includes('msnv')) add('Quản lý nhân viên', 'employees');
   if (norm.includes('phong ban') || norm.includes('co cau')) add('Cơ cấu phòng ban', 'departments');
   if (norm.includes('nghi viec')) add('Nhân sự nghỉ việc', 'resignation');

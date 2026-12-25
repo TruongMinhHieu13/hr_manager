@@ -19,6 +19,7 @@ import {
   Database,
   Maximize2,
   Eye,
+  EyeOff,
   Filter,
   HelpCircle,
 } from 'lucide-react';
@@ -181,6 +182,13 @@ function MessageContent({ content }: { content: string }) {
 
 export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNavigate }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [isHidden, setIsHidden] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('hrm_ai_assistant_hidden') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [isExpanded, setIsExpanded] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showExcelSources, setShowExcelSources] = useState(false);
@@ -506,6 +514,31 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
         ? 'Gemini AI'
         : 'Chưa gắn Key';
 
+  const handleToggleHidden = (nextHidden: boolean) => {
+    setIsHidden(nextHidden);
+    if (nextHidden) {
+      setIsOpen(false);
+    }
+    try {
+      localStorage.setItem('hrm_ai_assistant_hidden', String(nextHidden));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  if (isHidden) {
+    return (
+      <button
+        type="button"
+        onClick={() => handleToggleHidden(false)}
+        className="fixed right-0 top-1/2 -translate-y-1/2 z-40 print:hidden flex items-center justify-center w-6 h-11 rounded-l-lg bg-emerald-600/80 hover:bg-emerald-600 text-white shadow-md transition-all cursor-pointer opacity-60 hover:opacity-100"
+        title="Hiện lại Trợ lý AI"
+      >
+        <Bot className="w-3.5 h-3.5" />
+      </button>
+    );
+  }
+
   return (
     <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3 print:hidden">
       {isOpen && (
@@ -587,6 +620,14 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
                 className="p-1.5 rounded-lg hover:bg-white/15 text-emerald-50 transition-colors cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleHidden(true)}
+                title="Ẩn Trợ lý AI (tránh che nút phân trang)"
+                className="p-1.5 rounded-lg hover:bg-white/15 text-emerald-50 transition-colors cursor-pointer"
+              >
+                <EyeOff className="w-4 h-4" />
               </button>
               <button
                 type="button"
@@ -1108,22 +1149,38 @@ export const WebsiteChatbox: React.FC<WebsiteChatboxProps> = ({ activeTab, onNav
       )}
 
       {/* Floating Toggle Button */}
-      <button
-        type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
-        className="group flex items-center gap-2.5 rounded-full bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white px-4 py-3 shadow-lg hover:shadow-xl transition-all duration-200 cursor-pointer"
-        title="Trợ lý AI phân tích website"
-      >
-        <div className="relative flex items-center justify-center">
-          {isOpen ? <X className="w-5 h-5" /> : <Bot className="w-5 h-5" />}
-          {!isOpen && (
-            <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-emerald-600 animate-pulse" />
-          )}
-        </div>
-        <span className="text-sm font-semibold hidden sm:inline">
-          {isOpen ? 'Đóng trợ lý' : 'Trợ lý AI'}
-        </span>
-      </button>
+      <div className="relative group flex items-center">
+        <button
+          type="button"
+          onClick={() => setIsOpen((prev) => !prev)}
+          className="flex items-center gap-2.5 rounded-full bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-500 hover:to-teal-600 text-white px-4 py-3 shadow-lg hover:shadow-xl transition-all duration-200 cursor-pointer"
+          title="Trợ lý AI phân tích website"
+        >
+          <div className="relative flex items-center justify-center">
+            {isOpen ? <X className="w-5 h-5" /> : <Bot className="w-5 h-5" />}
+            {!isOpen && (
+              <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-emerald-600 animate-pulse" />
+            )}
+          </div>
+          <span className="text-sm font-semibold hidden sm:inline">
+            {isOpen ? 'Đóng trợ lý' : 'Trợ lý AI'}
+          </span>
+        </button>
+
+        {!isOpen && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleToggleHidden(true);
+            }}
+            title="Ẩn Trợ lý AI"
+            className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-700 hover:bg-red-600 text-white border border-white flex items-center justify-center shadow-sm cursor-pointer transition-colors"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        )}
+      </div>
     </div>
   );
 };

@@ -17,7 +17,6 @@ export const TAB_TO_PATH: Record<ActiveTab, string> = {
   training_contracts: '/training-contracts',
   fixed_term_contracts: '/fixed-term-contracts',
   indefinite_contracts: '/indefinite-contracts',
-  created_contracts: '/created-contracts',
   personnel_movements: '/personnel-movements',
   movement_histories: '/movement-histories',
   appointments: '/appointments',
@@ -58,7 +57,6 @@ export const TAB_TITLES: Record<ActiveTab, string> = {
   training_contracts: 'Hợp đồng đào tạo nghề (HĐĐT) - VietSun HRM',
   fixed_term_contracts: 'HĐLĐXĐTH (HĐXĐTH) - VietSun HRM',
   indefinite_contracts: 'HĐKXĐ (Không xác định thời hạn) - VietSun HRM',
-  created_contracts: 'Hợp đồng đã tạo - VietSun HRM',
   personnel_movements: 'Quản lý biến động nhân sự - VietSun HRM',
   movement_histories: 'Lịch sử biến động nhân sự - VietSun HRM',
   appointments: 'Quản lý biến động nhân sự - VietSun HRM',
@@ -164,13 +162,6 @@ const SLUG_TO_TAB_MAP: Record<string, ActiveTab> = {
   hdkxdth: 'indefinite_contracts',
   hdldkxdth: 'indefinite_contracts',
   'hop-dong-khong-xac-dinh-thoi-han': 'indefinite_contracts',
-
-  // Created contracts
-  'created-contracts': 'created_contracts',
-  created_contracts: 'created_contracts',
-  'hop-dong-da-tao': 'created_contracts',
-  hopdongdatao: 'created_contracts',
-  contracts: 'created_contracts',
 
   // Personnel Movements (Biến động nhân sự)
   'personnel-movements': 'personnel_movements',

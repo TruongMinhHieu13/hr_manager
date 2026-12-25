@@ -19,6 +19,7 @@ interface AddendumDraft {
 
 interface ContractAddendumModalProps {
   contracts: ContractRecord[];
+  allContracts?: ContractRecord[];
   employeeMap: Map<string, Employee>;
   buildEmployeeForContract: (contract: ContractRecord) => Employee;
   onClose: () => void;
@@ -38,6 +39,7 @@ function formatMoneyInput(val?: string): string {
  */
 export const ContractAddendumModal: React.FC<ContractAddendumModalProps> = ({
   contracts,
+  allContracts = [],
   employeeMap,
   buildEmployeeForContract,
   onClose,
@@ -59,16 +61,27 @@ export const ContractAddendumModal: React.FC<ContractAddendumModalProps> = ({
       contracts.map((c) => {
         const emp = employeeMap.get(c.employeeId);
         const currentSalary = formatMoneyInput(
-          c.salary || emp?.luongChinhThuc || c.probationSalary || emp?.luongThuViec || ''
+          emp?.luongChinhThuc || c.salary || c.probationSalary || emp?.luongThuViec || ''
         );
         const currentJob = emp?.congViec || c.position || emp?.chucVu || '';
-        const currentBac = c.bacLuong || emp?.bacLuong || '';
-        const currentNgach = c.ngachLuong || emp?.ngachLuong || '';
-        const baseNum =
+        const currentBac = emp?.bacLuong || c.bacLuong || '';
+        const currentNgach = emp?.ngachLuong || c.ngachLuong || '';
+        const rawBaseNum =
           String(c.contractNumber || '').trim() || getContractNumberFromMsnv(c.msnv || emp?.msnv);
+        const baseNum = rawBaseNum.replace(/^(?:PL-)+/i, '').trim();
+        const existingAddendumCount = allContracts.filter(
+          (x) => x.employeeId === c.employeeId && (x.contractType === 'PLHĐ' || x.status === 'Phụ lục')
+        ).length;
+        const defaultSoPhuLuc = baseNum
+          ? existingAddendumCount > 0
+            ? `PL-${baseNum}-${existingAddendumCount + 1}`
+            : `PL-${baseNum}`
+          : existingAddendumCount > 0
+            ? `PL-0${existingAddendumCount + 1}`
+            : 'PL-01';
         return {
           contract: c,
-          soPhuLuc: baseNum ? `PL-${baseNum}` : 'PL-01',
+          soPhuLuc: defaultSoPhuLuc,
           ngayHieuLuc: todayStr,
           luongCu: currentSalary,
           luongMoi: currentSalary,
@@ -81,7 +94,7 @@ export const ContractAddendumModal: React.FC<ContractAddendumModalProps> = ({
         };
       })
     );
-  }, [contracts, employeeMap]);
+  }, [contracts, allContracts, employeeMap]);
 
   if (contracts.length === 0 || drafts.length === 0) return null;
 
@@ -104,6 +117,10 @@ export const ContractAddendumModal: React.FC<ContractAddendumModalProps> = ({
         tuNgay: d.ngayHieuLuc || baseEmp.tuNgay,
         extraData: {
           ...(baseEmp.extraData || {}),
+          parentContractId: d.contract.id,
+          parentContractNumber: d.contract.contractNumber || baseEmp.soHd || '',
+          parentContractType: d.contract.contractType || '',
+          parentContractTypeName: d.contract.contractTypeName || d.contract.contractType || '',
           soPhuLuc: d.soPhuLuc,
           ngayHieuLuc: d.ngayHieuLuc,
           luongCu: d.luongCu,

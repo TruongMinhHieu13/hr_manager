@@ -200,6 +200,22 @@ export const ContractHistoryModal: React.FC<ContractHistoryModalProps> = ({
                 const isActive = c.status === 'Hiệu lực';
                 const isRenewed = c.status === 'Đã tái ký';
                 const isTerminated = c.status === 'Hết hiệu lực' || c.status === 'Đã chấm dứt';
+                const isAddendum = c.contractType === 'PLHĐ' || c.status === 'Phụ lục';
+                const parentMatch = (c.note || '').match(/Phụ lục của HĐ số\s+([^\s·(]+)(?:\s*\(([^)]+)\))?/i);
+                const inferredParent = isAddendum && !parentMatch
+                  ? contracts.find(
+                      (other) =>
+                        other.id !== c.id &&
+                        other.contractType !== 'PLHĐ' &&
+                        other.status !== 'Phụ lục' &&
+                        (other.contractNumber === (c.contractNumber || '').replace(/^PL-/i, '') || other.status === 'Hiệu lực')
+                    )
+                  : null;
+                const parentLabel = parentMatch
+                  ? `Thuộc HĐ #${parentMatch[1]}${parentMatch[2] ? ` (${parentMatch[2]})` : ''}`
+                  : inferredParent
+                    ? `Thuộc HĐ #${inferredParent.contractNumber || 'HĐLĐ'}${inferredParent.contractType ? ` (${inferredParent.contractType})` : ''}`
+                    : '';
 
                 return (
                   <div key={c.id || idx} className="relative pl-6">
@@ -248,6 +264,11 @@ export const ContractHistoryModal: React.FC<ContractHistoryModalProps> = ({
                           {c.duration && (
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
                               {c.duration}
+                            </span>
+                          )}
+                          {parentLabel && (
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-violet-50 text-violet-700 border border-violet-200">
+                              {parentLabel}
                             </span>
                           )}
                         </div>

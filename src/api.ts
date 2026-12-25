@@ -165,10 +165,6 @@ export const api = {
 
   async batchUpsertEmployees(e,t){let n=await(await fetch(`${API_BASE}/employees/batch-upsert`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify({employees:e,importMode:t})})).json();if(!n.success)throw Error(n.error||`Lỗi import nhân viên`);return{importedCount:n.importedCount||0,updatedCount:n.updatedCount||0}},
 
-  async previewSyncVietSun(e){let t=e?`?apiUrl=${encodeURIComponent(e)}`:``,n=await fetch(`${API_BASE}/employees/sync-vietsun/preview${t}`);if(!n.ok)throw Error(`HTTP Error: ${n.status}`);let r=await n.json();if(!r.success)throw Error(r.error||`Lỗi đối soát dữ liệu API`);return r},
-
-  async syncVietSunEmployees(e={}){let t=await fetch(`${API_BASE}/employees/sync-vietsun`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)});if(!t.ok)throw Error(`HTTP Error: ${t.status}`);let n=await t.json();if(!n.success)throw Error(n.error||`Lỗi đồng bộ API Việt Sun`);return n},
-
   async saveDivision(e){let t=await(await fetch(`${API_BASE}/divisions`,{method:`POST`,headers:{"Content-Type":`application/json`},body:JSON.stringify(e)})).json();if(!t.success)throw Error(t.error||`Lỗi lưu Khối`);return t.division},
 
   async updateDivision(e,t){let n=await(await fetch(`${API_BASE}/divisions/${e}`,{method:`PUT`,headers:{"Content-Type":`application/json`},body:JSON.stringify(t)})).json();if(!n.success)throw Error(n.error||`Lỗi cập nhật Khối`);return n.division},

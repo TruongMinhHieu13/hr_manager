@@ -292,7 +292,6 @@ export type ActiveTab =
   | 'training_contracts'
   | 'fixed_term_contracts'
   | 'indefinite_contracts'
-  | 'created_contracts'
   | 'personnel_movements'
   | 'movement_histories'
   | 'appointments'

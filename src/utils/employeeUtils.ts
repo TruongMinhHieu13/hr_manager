@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Employee } from '../types';
+import { Employee, SubDepartment } from '../types';
 
 export function getEmployeeTimeMs(val: unknown): number {
   if (!val) return 0;
@@ -175,4 +175,69 @@ export function parseFullDate(dateStr?: string): Date | null {
 
   const parsed = new Date(clean);
   return !isNaN(parsed.getTime()) ? parsed : null;
+}
+
+function stripViAccentsLower(str: string): string {
+  return (str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Tạo danh sách tùy chọn Phòng ban con (Bộ phận con) duy nhất, giống Quản lý nhân viên.
+ */
+export function buildSubDepartmentOptions(
+  subDepartments: SubDepartment[] = [],
+  employees: Employee[] = [],
+): Array<{ id: string; name: string }> {
+  const map = new Map<string, { id: string; name: string }>();
+  subDepartments.forEach((s) => {
+    const name = (s.name || '').trim();
+    if (name) {
+      map.set(s.id || name, { id: s.id, name });
+    }
+  });
+
+  employees.forEach((emp) => {
+    const pbc = (emp.phongBanCon || emp.department || emp.boPhan || '').trim();
+    if (pbc && !Array.from(map.values()).some((x) => stripViAccentsLower(x.name) === stripViAccentsLower(pbc))) {
+      map.set(pbc, { id: emp.subDepartmentId || pbc, name: pbc });
+    }
+  });
+
+  return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+}
+
+/**
+ * Kiểm tra nhân viên/bản ghi hợp đồng có khớp bộ lọc Phòng ban con hay không.
+ */
+export function matchesSubDepartmentFilter(
+  emp: Partial<Employee> | undefined,
+  selectedValues: string[],
+  options?: Array<{ id: string; name: string }>,
+  fallbackDepartment?: string,
+): boolean {
+  if (selectedValues.length === 0) return true;
+  const valueSet = new Set(selectedValues);
+  if (emp?.subDepartmentId && valueSet.has(emp.subDepartmentId)) return true;
+
+  const normSet = new Set(selectedValues.map((v) => stripViAccentsLower(v)));
+  if (options) {
+    for (const opt of options) {
+      if (valueSet.has(opt.id || opt.name)) {
+        normSet.add(stripViAccentsLower(opt.name));
+      }
+    }
+  }
+
+  return (
+    normSet.has(stripViAccentsLower(emp?.phongBanCon || '')) ||
+    normSet.has(stripViAccentsLower(emp?.department || '')) ||
+    normSet.has(stripViAccentsLower(emp?.boPhan || '')) ||
+    normSet.has(stripViAccentsLower(fallbackDepartment || ''))
+  );
 }

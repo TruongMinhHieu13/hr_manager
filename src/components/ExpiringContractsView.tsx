@@ -30,18 +30,19 @@ import {
   History,
   Loader2,
 } from 'lucide-react';
-import { ActiveTab, AppSettings, Employee } from '../types';
-import { stripViAccents } from './EmployeeManagementView';
+import { ActiveTab, AppSettings, Employee, SubDepartment } from '../types';
+import { MultiSelectFilter } from './MultiSelectFilter';
 import { DocumentGeneratorModal } from './DocumentGeneratorModal';
 import { TerminateContractModal } from './TerminateContractModal';
 import { RenewContractModal } from './RenewContractModal';
 import { ContractHistoryModal } from './ContractHistoryModal';
 import { ErrorBoundary } from './ErrorBoundary';
-import { isContractTerminated } from '../utils/employeeUtils';
+import { isContractTerminated, buildSubDepartmentOptions, matchesSubDepartmentFilter } from '../utils/employeeUtils';
 import { exportExpiringContractsExcel } from '../utils/expiringContractsExcel';
 
 interface ExpiringContractsViewProps {
   employees: Employee[];
+  subDepartments?: SubDepartment[];
   appSettings?: AppSettings | null;
   onNavigate: (tab: ActiveTab) => void;
   onOpenPrintDialog?: (employeeIds?: string[]) => void;
@@ -88,6 +89,7 @@ function parseFullDate(dateStr?: string): Date | null {
 
 export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
   employees,
+  subDepartments = [],
   appSettings,
   onNavigate,
   onOpenPrintDialog,
@@ -98,8 +100,7 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
     'all' | '7days' | '15days' | '30days' | '60days' | 'expired'
   >('30days');
   const [contractSearch, setContractSearch] = useState<string>('');
-  const [contractDivisionFilter, setContractDivisionFilter] = useState<string>('ALL');
-  const [contractDeptFilter, setContractDeptFilter] = useState<string>('ALL');
+  const [deptFilter, setDeptFilter] = useState<string[]>([]);
   const [contractTypeFilter, setContractTypeFilter] = useState<string>('ALL');
   const [contractDurationFilter, setContractDurationFilter] = useState<string>('ALL');
   const [contractStatusFilter, setContractStatusFilter] = useState<
@@ -163,18 +164,11 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
     setIsDocGeneratorOpen(true);
   };
 
-  // Danh sách các phòng ban duy nhất (chỉ tính nhân sự đang hoạt động)
-  const uniqueDepartments = useMemo(() => {
-    const set = new Set<string>();
-    for (const emp of employees) {
-      if (isContractTerminated(emp)) continue;
-      const d = (emp.department || emp.phongBanCon || emp.boPhan || '').trim();
-      if (d) set.add(d);
-      const pb = (emp.phongBan || '').trim();
-      if (pb) set.add(pb);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [employees]);
+  // Danh sách Phòng ban con (Bộ phận con) - giống Quản lý nhân viên
+  const availableSubDepts = useMemo(
+    () => buildSubDepartmentOptions(subDepartments, employees),
+    [subDepartments, employees],
+  );
 
   // Tính toán toàn bộ danh sách hợp đồng (chỉ tính nhân viên đang làm việc, loại bỏ đã nghỉ việc / chấm dứt HĐ)
   const expiringContractsList = useMemo(() => {
@@ -267,16 +261,6 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
     };
   }, [expiringContractsList]);
 
-  // Danh sách Khối duy nhất
-  const uniqueDivisions = useMemo(() => {
-    const set = new Set<string>();
-    for (const item of expiringContractsList) {
-      const div = (item.employee.khoi || '').trim();
-      if (div) set.add(div);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'vi'));
-  }, [expiringContractsList]);
-
   // Danh sách các loại HĐ duy nhất
   const uniqueContractTypes = useMemo(() => {
     const set = new Set<string>();
@@ -312,21 +296,10 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
       result = result.filter((item) => item.diffDays < 0);
     }
 
-    // Khối
-    if (contractDivisionFilter !== 'ALL') {
-      const targetDiv = stripViAccents(contractDivisionFilter);
-      result = result.filter((item) => stripViAccents(item.employee.khoi || '') === targetDiv);
-    }
-
-    // Phòng ban
-    if (contractDeptFilter !== 'ALL') {
-      const target = stripViAccents(contractDeptFilter);
-      result = result.filter(
-        (item) =>
-          stripViAccents(item.employee.department || '') === target ||
-          stripViAccents(item.employee.phongBanCon || '') === target ||
-          stripViAccents(item.employee.boPhan || '') === target ||
-          stripViAccents(item.employee.phongBan || '') === target
+    // Phòng ban con (Bộ phận con)
+    if (deptFilter.length > 0) {
+      result = result.filter((item) =>
+        matchesSubDepartmentFilter(item.employee, deptFilter, availableSubDepts),
       );
     }
 
@@ -365,8 +338,8 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
   }, [
     expiringContractsList,
     contractRangeFilter,
-    contractDivisionFilter,
-    contractDeptFilter,
+    deptFilter,
+    availableSubDepts,
     contractTypeFilter,
     contractDurationFilter,
     contractStatusFilter,
@@ -442,8 +415,12 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
         companySettings: appSettings,
         filterSummary: {
           rangeLabel: rangeLabels[contractRangeFilter],
-          division: contractDivisionFilter,
-          department: contractDeptFilter,
+          department:
+            deptFilter.length > 0
+              ? deptFilter
+                  .map((val) => availableSubDepts.find((s) => (s.id || s.name) === val)?.name || val)
+                  .join(', ')
+              : 'ALL',
           contractType: contractTypeFilter,
           duration: contractDurationFilter,
           statusLabel: statusLabels[contractStatusFilter],
@@ -663,43 +640,22 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
               />
             </div>
 
-            <div className="relative">
-              <select
-                value={contractDivisionFilter}
-                onChange={(e) => {
-                  setContractDivisionFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full pl-3 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 cursor-pointer appearance-none"
-              >
-                <option value="ALL">Tất cả khối ({uniqueDivisions.length})</option>
-                {uniqueDivisions.map((div) => (
-                  <option key={div} value={div}>
-                    {div}
-                  </option>
-                ))}
-              </select>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 rotate-90 pointer-events-none" />
-            </div>
-
-            <div className="relative">
-              <select
-                value={contractDeptFilter}
-                onChange={(e) => {
-                  setContractDeptFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full pl-3 pr-8 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-blue-600 cursor-pointer appearance-none"
-              >
-                <option value="ALL">Tất cả bộ phận ({uniqueDepartments.length})</option>
-                {uniqueDepartments.map((dept) => (
-                  <option key={dept} value={dept}>
-                    {dept}
-                  </option>
-                ))}
-              </select>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 rotate-90 pointer-events-none" />
-            </div>
+            {/* Lọc theo Bộ phận con (Chọn nhiều) - giống Quản lý nhân viên */}
+            <MultiSelectFilter
+              options={availableSubDepts.map((sub) => ({
+                value: sub.id || sub.name,
+                label: sub.name,
+              }))}
+              selected={deptFilter}
+              onChange={(next) => {
+                setDeptFilter(next);
+                setCurrentPage(1);
+              }}
+              allLabel={`Tất cả bộ phận con (${availableSubDepts.length})`}
+              selectedLabelPrefix="Bộ phận con"
+              searchPlaceholder="Tìm bộ phận con..."
+              title="Lọc theo một hoặc nhiều bộ phận con"
+            />
 
             <div className="relative">
               <select
@@ -766,8 +722,7 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
               )}
 
               {(contractSearch ||
-                contractDivisionFilter !== 'ALL' ||
-                contractDeptFilter !== 'ALL' ||
+                deptFilter.length > 0 ||
                 contractTypeFilter !== 'ALL' ||
                 contractDurationFilter !== 'ALL' ||
                 contractStatusFilter !== 'ALL' ||
@@ -776,8 +731,7 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
                   type="button"
                   onClick={() => {
                     setContractSearch('');
-                    setContractDivisionFilter('ALL');
-                    setContractDeptFilter('ALL');
+                    setDeptFilter([]);
                     setContractTypeFilter('ALL');
                     setContractDurationFilter('ALL');
                     setContractStatusFilter('ALL');
@@ -828,7 +782,7 @@ export const ExpiringContractsView: React.FC<ExpiringContractsViewProps> = ({
                     <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto mb-2.5" />
                     <p className="font-semibold text-sm text-slate-700">
                       Không có nhân sự nào sắp hết hạn hợp đồng
-                      {contractSearch || contractDeptFilter !== 'ALL' || contractTypeFilter !== 'ALL'
+                      {contractSearch || deptFilter.length > 0 || contractTypeFilter !== 'ALL'
                         ? ' khớp với điều kiện lọc'
                         : contractRangeFilter === '30days'
                         ? ' trong 30 ngày tới'

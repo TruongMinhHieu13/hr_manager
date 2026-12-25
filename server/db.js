@@ -914,6 +914,9 @@ export async function initTables() {
       ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS new_branch VARCHAR(200) DEFAULT '';
       ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS previous_sub_department VARCHAR(150) DEFAULT '';
       ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS new_sub_department VARCHAR(150) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS job_title VARCHAR(150) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS previous_job_title VARCHAR(150) DEFAULT '';
+      ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS previous_division_name VARCHAR(150) DEFAULT '';
       ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS duration_text VARCHAR(150) DEFAULT '';
       ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS dispatch_end_date DATE DEFAULT NULL;
       ALTER TABLE appointment_decisions ADD COLUMN IF NOT EXISTS approver_name VARCHAR(150) DEFAULT '';
@@ -992,6 +995,9 @@ export async function initTables() {
       ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS decision_status VARCHAR(40) DEFAULT 'executed';
       ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS dispatch_end_date DATE DEFAULT NULL;
       ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS duration_text VARCHAR(150) DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS job_title VARCHAR(150) DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS previous_job_title VARCHAR(150) DEFAULT '';
+      ALTER TABLE employee_position_histories ADD COLUMN IF NOT EXISTS previous_division_name VARCHAR(150) DEFAULT '';
 
       CREATE INDEX IF NOT EXISTS idx_pos_hist_emp ON employee_position_histories(employee_id);
       CREATE INDEX IF NOT EXISTS idx_pos_hist_current ON employee_position_histories(employee_id, is_current);
